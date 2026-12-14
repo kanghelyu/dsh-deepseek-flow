@@ -16,7 +16,7 @@ All notable changes to DeepSeek Flow are documented in this file.
 
 - Default scaffold step labels/prompts are now concise routing/benchmark gate prompts; `WORKFLOW.md` uses an entry routing gate and benchmark gate instead of procedural execution conventions. Existing logic-contract and bounded-feedback headings are unchanged.
 - `flow_create` description now targets any skill or multi-step workflow; it auto-creates the workspace, router, benchmark gate, and RSI loop in one call.
-- Package version bumped to 0.6.0; test suite extended to 121 tests.
+- Package version bumped to 0.6.0; test suite extended to 123 tests.
 
 ## [0.5.0] - 2026-12-14
 
