@@ -1,13 +1,21 @@
 ---
 name: deepseek-flow
 description: >-
-  Create, run, and RSI-improve DeepSeek Flow skills or visual workflows with
-  Markdown step workspaces, deterministic Boolean gates, and a benchmark/loss loop.
+  DeepSeek Flow (replaces skill-creator): create a DSF-* Skill and visual
+  workflow from one sentence. Real DSH Skill registration, SKILL.md, Markdown
+  step workspaces, deterministic Boolean gates, live flowchart progress, and
+  a benchmark/loss RSI loop.
 ---
 
 # DeepSeek Flow
 
-Routing gate: use this skill for any skill, SOP, multi-step task, or workflow the user wants created, imported, run, improved, or visualized. On a clear request, your first action is the tool call `flow_create` — never ask the user to pre-create a workflow and never ask for details you can reasonably fill. It replaces skill-creator: one call creates the skill/workflow, its `WORKFLOW.md` + `STEP.md` workspaces, router, benchmark gate, and built-in RSI.
+Routing gate: use this skill for any skill, SOP, multi-step task, or workflow the user wants created, imported, run, improved, or visualized. DeepSeek Flow **completely replaces skill-creator**. On a clear request, your first action is the tool call `flow_create` — never ask the user to pre-create a workflow and never ask for details you can reasonably fill. One call creates a real **DSF-* Skill** with SKILL.md, runtime registration, the visible graph, `WORKFLOW.md` + per-step `STEP.md`, routing + benchmark gates, and built-in RSI.
+
+## DSF Skills (what gets created)
+
+- Every workflow created by DeepSeek Flow is also a real, invocable DSH Skill. Its display name always starts with `DSF-`: `Video Creator` becomes **DSF-Video Creator**. DSH skill ids are lowercase kebab-case, so the technical id is `dsf-video-creator` (pass `skill_slug`, otherwise derived automatically).
+- `flow_create`, `flow_put`, and `flow_use` keep the DSF Skill registry in sync. `SKILL.md` lives in the flow's workspace (`skillPath`), lists the step → Markdown document mapping, and embeds the DeepSeek Flow interface. Actual execution follows each separate `STEP.md`; never merge step bodies into `SKILL.md`.
+- When the user invokes any DSF skill (or `/dsf-...`), your first action is `flow_use` with that skill name. It activates the flow so the DeepSeek Flow tab shows its matching flowchart; then report every step with `flow_progress` so nodes flash, complete, and light their edges.
 
 ## Prompt contract (all documents and steps)
 
@@ -15,13 +23,13 @@ Write only two gates, plus RSI:
 
 1. **Routing gate (entry):** who reads this, when to use it, what input/output to hand off, and which branch to take. Do not prescribe methods, tools, or step-by-step procedure; the executing agent chooses them.
 2. **Benchmark gate (what "good" means):** concrete, verifiable hard gates. Completion requires evidence for every gate; no evidence means fail.
-3. **RSI:** `benchmark`, `metric`, `loss`, `target`, `window`. Use an industry-standard loss for the domain: `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, `1 - rubric pass rate`; use human/KL/regret only where standard. Default: `1 - pass rate`, target 0, window 2. Lower is better.
+3. **RSI:** `benchmark`, `metric`, `loss`, `target`, `window`. Use a standard domain loss such as `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k`, or `1 - test pass rate`. Default: `1 - pass rate`, target 0, window 2. Lower is better.
 
 Every RSI pass is a **full rewrite** of the affected workflow prompts: make it shorter and clearer; never append lessons, logs, or accumulated hints. The built-in loop stops when stable and restarts when inputs, materials, or environment change.
 
 ## Create and update
 
-- `flow_create` for a new skill/workflow. Pass concise `name`, `description`, `steps`, optional `connections`, `language` (`en`/`zh`), and optional `rsi`. Omit steps for four default gate steps.
+- `flow_create` for a new skill/workflow. Pass concise `name`, `description`, `steps`, optional `skill_slug`, `connections`, `language` (`en`/`zh`), and optional `rsi`. Omit steps for four default gate steps. It returns `skillName`, `skillDisplayName`, and `skillPath`.
 - Existing flow: `flow_read` for the revision, then `flow_put` with the complete flow and `expected_revision`.
 - `flow_create`/`flow_put` persist immediately. Do **not** ask the user to click "Apply changes" in Studio and never resend the same topology to the main Session for review.
 - After direct edits to existing `WORKFLOW.md`/`STEP.md` that change topology, call `flow_finalize_canvas` with id and expected_revision. Do not use it for user canvas drafts.
@@ -55,7 +63,7 @@ Use `flow_evaluate` with `{ "upstream-id": true }` to verify gate truth propagat
 
 ## Run, progress, and RSI
 
-- Call `flow_list` or `flow_read` before use. If `activeFlowNotice` is present, the user switched in Studio: use `activeFlowId`, ignore earlier run instructions, and briefly confirm. If absent, stay silent. Do not proactively suggest switching workflows.
+- For a DSF skill, call `flow_use` first (accepts `skill` or `flow_id`) — it imports the flow into this Session if needed, sets `activeFlowId`, and makes the DeepSeek Flow tab display the matching workflow. For ad-hoc flows call `flow_list` or `flow_read`. If `activeFlowNotice` is present, the user switched in Studio: use `activeFlowId`, ignore earlier run instructions, and briefly confirm. If absent, stay silent. Do not proactively suggest switching workflows.
 - Execute in the current Session by reading `WORKFLOW.md` and each `STEP.md`. Report with `flow_progress`: `(step_id, status: "running")` before a step, then `done`/`failed`/`skipped`; end the run with `(status: "completed"|"cancelled"|"failed")` and no `step_id`; `(status: "reset")` clears. Progress is a projection only.
 - After every run call `flow_rsi` with the actual `loss` (finite number ≥ 0), boolean `passed`, and a short `note`. Follow its `decision`:
   - `iterate` → rewrite the complete workflow with `flow_put` (full flow, `expected_revision`); update every affected document, keep it shorter, never append lessons; re-run and call `flow_rsi` again.
@@ -66,4 +74,4 @@ Use `flow_evaluate` with `{ "upstream-id": true }` to verify gate truth propagat
 
 Errors: `revision changed` → `flow_read` again (use `force: true` only intentionally); `cycle detected` → mark only real retries as feedback; gate arity/branch/predicate errors → follow the gate rules above; `hidden finalize expired` → call `flow_finalize_canvas` again.
 
-After creating or updating, tell the user to open the DeepSeek Flow tab; do not prompt them to apply the same change again.
+After creating or updating, tell the user the DSF Skill is ready and active in the DeepSeek Flow tab; do not prompt them to apply it again.

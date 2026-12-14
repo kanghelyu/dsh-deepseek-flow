@@ -2,6 +2,26 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.7.0] - 2026-12-15
+
+### Added
+
+- **DSF Skills are real DSH Skills.** Every workflow created or updated by DeepSeek Flow gets a display name prefixed with `DSF-` (for example `DSF-Video Creator`) and a lowercase-kebab technical skill name (`dsf-video-creator`). The generated `<docRoot>/SKILL.md` maps each workflow step to its own Markdown document, and `SKILL.md` is regenerated on save and on startup for legacy flows.
+- **Resident Skill switch.** The first time you open DeepSeek Flow Studio, choose whether DeepSeek Flow becomes the resident Skill. While enabled:
+  - a `deepseek-flow:resident` system-prompt section is injected into every model step, so DeepSeek Flow is always active without a slash command or an explicit skill load;
+  - a runtime `skill-creator` skill alias redirects all skill creation and editing to DeepSeek Flow (`flow_create` / `flow_put` / `flow_use`);
+  - the policy makes DeepSeek Flow the exclusive route for creating, editing, improving, or packaging skills.
+  The choice is stored in `<DSH_HOME>/deepseek-flow/settings.json` and can be toggled at any time from the Studio toolbar (`常驻 Skill · 开/关`). When disabled, the prompt section and `skill-creator` alias are removed.
+- **`flow_use` agent tool.** Resolves a DSF Skill by its `DSF-*` display name, `dsf-*` technical name, flow id, or slug; imports it into the current Session if needed, activates it, and returns the full workflow plus `skillName`, `skillDisplayName`, and `skillPath`.
+- **`flow_create` accepts `skill_slug`** for the lowercase-kebab technical name; `flow_list`, `flow_read`, and `flow_put` now return skill metadata (`skillName`, `skillDisplayName`, `skillPath`).
+- **Studio auto-follow.** The Studio polls the active workflow and switches to the workflow activated by a DSF Skill unless there are unsaved edits; the workflow dropdown shows `DSF-*` display names.
+
+### Changed
+
+- The bundled `deepseek-flow` Skill now documents DSF Skills, `flow_use`, resident mode, and the Skill Creator takeover.
+- Test suite extended from 127 to 133 tests (DSF skill registration/backfill, resident prompt/alias/RPC/settings).
+- Desktop and demo profiles require a Host restart after upgrading because Host and bundled Skill code changed.
+
 ## [0.6.0] - 2026-12-14
 
 ### Added

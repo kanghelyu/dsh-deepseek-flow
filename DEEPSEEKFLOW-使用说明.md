@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.4.2
+> 版本：0.7.0
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -14,7 +14,7 @@
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境）：
-dsh plugin --profile web add "file:/path/to/dsh-deepseek-flow-0.4.2.tar.gz"
+dsh plugin --profile web add "file:/path/to/dsh-deepseek-flow-0.7.0.tar.gz"
 ```
 
 ### 第 2 步：重启 dsh web
@@ -39,6 +39,20 @@ Agent 会自动调用 `flow_create`，完成：
 3. 画布上画出节点和连线
 
 然后点击顶部 **DeepSeek Flow** 标签，即可看到完整的流程图。
+
+### 第 4 步：DSF Skill 与常驻模式
+
+DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill：
+
+- 展示名以 `DSF-` 开头（例如 `DSF-Video Creator`），技术名是 `dsf-video-creator` 这种小写短横线形式，可用 `flow_create` 的 `skill_slug` 指定。
+- 生成的 `SKILL.md` 会先要求调用 `flow_use`，再把每个步骤映射到各自独立的 `STEP.md`；执行时按步骤文档走，画布与流程图同步激活。
+- 可在 `/` 菜单选择该 Skill，或用 `flow_use` 传入展示名、技术名、flow id 或 slug。
+
+第一次打开 DeepSeek Flow 标签时，会询问是否把 DeepSeek Flow 设为**常驻 Skill**。之后也能在 Studio 工具栏（`常驻 Skill · 已开启/已关闭`）随时切换。开启后：
+
+- 无需斜杠命令或显式加载：完整 DeepSeek Flow 说明和「技能创建只走 DeepSeek Flow」策略会注入每个模型步骤（`deepseek-flow:resident` system prompt 段落）。
+- 接管 `skill-creator` 这个名字并重定向到 `flow_create` / `flow_put` / `flow_use`；所有创建、设计、修改、改进或打包 skill 的请求都交给 DeepSeek Flow。
+- 选择保存在全局 `<DSH_HOME>/deepseek-flow/settings.json`；关闭后会同时移除提示段落与 `skill-creator` 别名。即便项目里存在同名的 `skill-creator` 技能，常驻策略也会要求 Agent 忽略它。
 
 ---
 

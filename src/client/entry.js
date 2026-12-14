@@ -126,6 +126,10 @@ function Studio({ connection, sessionId, language }) {
   const [dirty, setDirty] = useState(false);
   const [flowInstance, setFlowInstance] = useState(null);
   const [runState, setRunState] = useState(null);
+  // 常驻 skill：undefined=加载中/未知；null=尚未首次选择；true/false=已持久化选择。
+  const [resident, setResident] = useState(undefined);
+  const [residentBusy, setResidentBusy] = useState(false);
+  const [residentPromptOpen, setResidentPromptOpen] = useState(false);
   const [gatePickerOpen, setGatePickerOpen] = useState(false);
   const [pendingConnection, setPendingConnection] = useState(null);
   const [feedbackConnectionMode, setFeedbackConnectionMode] = useState(false);
@@ -186,6 +190,7 @@ function Studio({ connection, sessionId, language }) {
   const optimizationRequestRef = React.useRef(0);
   const activeAssistRef = React.useRef(null);
   const currentIdRef = React.useRef(null);
+  const dirtyRef = React.useRef(false);
   const nodesRef = React.useRef([]);
   const edgesRef = React.useRef([]);
   const historyRef = React.useRef({ past: [], future: [] });
@@ -452,6 +457,10 @@ function Studio({ connection, sessionId, language }) {
   }, [loadFlows]);
 
   useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
@@ -459,6 +468,24 @@ function Studio({ connection, sessionId, language }) {
         if (!cancelled) setAssistModelOptions(Array.isArray(models) ? models : []);
       } catch {
         if (!cancelled) setAssistModelOptions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [connection]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await remoteCall(connection, "dflow/resident");
+        if (cancelled) return;
+        const enabled = typeof response?.enabled === "boolean" ? response.enabled : null;
+        setResident(enabled);
+        setResidentPromptOpen(enabled === null);
+      } catch {
+        if (!cancelled) setResident(undefined);
       }
     })();
     return () => {
@@ -887,8 +914,38 @@ function Studio({ connection, sessionId, language }) {
       if (refreshing || document.hidden || topologyApplyBusy || documentTimerRef.current) return;
       refreshing = true;
       try {
-        const meta = await remoteCall(connection, "dflow/revisions", { sessionId });
-        if (cancelled || !Array.isArray(meta)) return;
+        const [meta, history] = await Promise.all([
+          remoteCall(connection, "dflow/revisions", { sessionId }),
+          remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null)
+        ]);
+        if (cancelled) return;
+        const safeHistory = Array.isArray(history) ? history : null;
+        if (safeHistory) setAllFlows(safeHistory);
+        const activeEntry = safeHistory?.find((entry) => entry.active) ?? null;
+        if (activeEntry && activeEntry.id !== currentIdRef.current) {
+          if (dirtyRef.current || topologyDirty) {
+            setMessage(t.activeFlowFollowSkipped);
+          } else {
+            try {
+              const activated = await remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: activeEntry.id } });
+              if (cancelled) return;
+              const items = await remoteCall(connection, "dflow/list", { sessionId });
+              if (cancelled || !Array.isArray(items)) return;
+              flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+              setFlows(items);
+              const target = activated?.flow ?? items.find((item) => item.id === activeEntry.id);
+              if (target) {
+                showFlow(target, { resetDocument: true });
+                setDirty(false);
+                setMessage(t.activeFlowFollowed);
+              }
+              return;
+            } catch (error) {
+              console.error("[deepseek-flow] follow active DSF flow failed:", error);
+            }
+          }
+        }
+        if (!Array.isArray(meta)) return;
         const nextSnapshot = flowMetaSnapshot(meta);
         if (nextSnapshot === flowMetaSnapshotRef.current) return;
         const items = await remoteCall(connection, "dflow/list", { sessionId });
@@ -936,7 +993,7 @@ function Studio({ connection, sessionId, language }) {
       window.removeEventListener("focus", refreshPersistedFlow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [connection, flowMetaSnapshot, sessionId, showFlow, t.topologyAlreadyPersisted, t.topologySessionConflict, t.topologySessionSynced, topologyApplyBusy]);
+  }, [connection, flowMetaSnapshot, sessionId, showFlow, t.activeFlowFollowed, t.activeFlowFollowSkipped, t.topologyAlreadyPersisted, t.topologySessionConflict, t.topologySessionSynced, topologyApplyBusy, topologyDirty]);
 
   const selectedConditionInputs = selectedNode?.data?.kind === "condition"
     ? edges
@@ -1873,6 +1930,22 @@ function Studio({ connection, sessionId, language }) {
     return order.map((key) => ({ key, entries: groups.get(key) }));
   }, [allFlows, sessionId]);
 
+  const applyResidentChoice = async (enabled) => {
+    if (residentBusy) return;
+    setResidentBusy(true);
+    try {
+      const response = await remoteCall(connection, "dflow/setResident", { request: { enabled } });
+      const next = typeof response?.enabled === "boolean" ? response.enabled : enabled;
+      setResident(next);
+      setResidentPromptOpen(false);
+      setMessage(next ? t.residentEnabledMessage : t.residentDisabledMessage);
+    } catch (error) {
+      setMessage(`${t.residentToggleLabel}: ${String(error?.message ?? error)}`);
+    } finally {
+      setResidentBusy(false);
+    }
+  };
+
   const toolbar = React.createElement("div", { className: "df-toolbar" },
     React.createElement("label", null, t.flow,
       React.createElement("select", {
@@ -1898,11 +1971,28 @@ function Studio({ connection, sessionId, language }) {
             const owned = entry.ownerSessionId === sessionId;
             const shared = entry.ownerSessionId === null && !owned;
             return React.createElement("option", { key: entry.id, value: entry.id },
-              `${entry.name}${owned || shared ? "" : ` (${t.shared})`}`
+              `${entry.skillDisplayName ?? entry.name}${owned || shared ? "" : ` (${t.shared})`}`
             );
           })
         ))
       )
+    ),
+    React.createElement("button", {
+      type: "button",
+      role: "switch",
+      "aria-checked": resident === true,
+      "data-df-action": "resident-toggle",
+      className: `df-btn df-resident-toggle${resident === true ? " is-on" : ""}`,
+      title: t.residentToggleTitle,
+      disabled: residentBusy || resident === undefined,
+      onClick: () => {
+        if (resident === null) setResidentPromptOpen(true);
+        else applyResidentChoice(resident !== true);
+      }
+    },
+      React.createElement("span", { className: "df-resident-toggle__dot", "aria-hidden": "true" }),
+      React.createElement("span", null,
+        `${t.residentToggleLabel} · ${resident === true ? t.residentOn : resident === false ? t.residentOff : t.residentUndecided}`)
     ),
     React.createElement("button", { className: "df-btn is-ghost", onClick: () => fileRef.current?.click() }, t.importLabel),
     React.createElement("input", { ref: fileRef, type: "file", accept: ".json,application/json", className: "df-import-hidden", onChange: onImportFile }),
@@ -2483,6 +2573,34 @@ function Studio({ connection, sessionId, language }) {
     )
   );
 
+  const residentPromptDialog = residentPromptOpen && React.createElement("div", {
+    className: "df-confirm-backdrop",
+    role: "presentation",
+    onPointerDown: (event) => {
+      if (event.target === event.currentTarget && !residentBusy) setResidentPromptOpen(false);
+    }
+  },
+    React.createElement("div", { className: "df-confirm df-resident-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "df-resident-title" },
+      React.createElement("h3", { id: "df-resident-title" }, t.residentTitle),
+      React.createElement("p", null, t.residentDescription),
+      React.createElement("div", { className: "df-confirm__actions" },
+        React.createElement("button", {
+          className: "df-btn",
+          "data-df-action": "resident-decline",
+          disabled: residentBusy,
+          onClick: () => applyResidentChoice(false)
+        }, t.residentDisable),
+        React.createElement("button", {
+          className: "df-btn is-primary",
+          "data-df-action": "resident-enable",
+          autoFocus: true,
+          disabled: residentBusy,
+          onClick: () => applyResidentChoice(true)
+        }, t.residentEnable)
+      )
+    )
+  );
+
   const topologyApplyButton = topologyDirty && React.createElement("div", { className: "df-topology-apply" },
     React.createElement("button", {
       type: "button",
@@ -2608,6 +2726,7 @@ function Studio({ connection, sessionId, language }) {
       gatePickerDialog,
       branchPickerDialog,
       connectionWarningDialog,
+      residentPromptDialog,
       toolbar,
       liveBar,
       React.createElement("div", { className: "df-canvas-stage" },

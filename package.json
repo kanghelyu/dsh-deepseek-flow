@@ -1,7 +1,7 @@
 {
   "name": "deepseek-flow",
-  "version": "0.6.0",
-  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with executable Boolean gate semantics, two-way canvas sync, live step tracking, and AI review/optimization.",
+  "version": "0.7.0",
+  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with DSF-* Skills, resident skill mode, executable Boolean gate semantics, live step tracking, and built-in RSI.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,7 +18,9 @@
     "workflow",
     "boolean-logic",
     "visual-editor",
-    "markdown"
+    "markdown",
+    "skills",
+    "skill-creator"
   ],
   "type": "module",
   "main": "lib/index.js",

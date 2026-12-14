@@ -43,6 +43,8 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 - **Benchmark-gate prompts** — generated documents and step prompts keep only an entry **routing gate** and a verifiable **benchmark gate** (plus the RSI contract); methods, tools, and procedure stay with the executing agent.
 - **Full-rewrite RSI** — `flow_rsi` records a per-run loss and returns `iterate` (rewrite the whole workflow shorter via `flow_put`, never append lessons), `confirm` (keep and re-evaluate), or `stabilize` (stop until inputs, materials, or environment change). Stability requires consecutive passing evaluations on the same revision.
 - **A bundled Agent Skill** — installs with the plugin, documents every workflow tool, carries compact routing/benchmark-gate contracts and RSI rules, and includes executable IF/ELSE and Boolean-gate examples.
+- **DSF Skills** — every workflow is also a real invocable DSH Skill: display name `DSF-*` (for example `DSF-Video Creator`), lowercase technical name `dsf-*` (`dsf-video-creator`). Its generated `SKILL.md` maps each step to that step's own Markdown document; entries appear in the `/` menu and through `flow_use`.
+- **Resident Skill switch** — on the first Studio visit, choose whether DeepSeek Flow becomes the resident Skill. When enabled, its policy is injected into every model step and the `skill-creator` name is taken over by DeepSeek Flow, so creating or editing any skill goes through DeepSeek Flow without a slash command. Toggle it from the Studio toolbar at any time.
 
 ## Quick start
 
@@ -88,9 +90,10 @@ my-workflow/
 
 | Tool | Purpose |
 | --- | --- |
-| `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and a built-in RSI loop. Accepts optional `language` and `rsi` (`benchmark`, `metric`, `loss`, `target`, `window`). |
-| `flow_list` / `flow_read` | Discover workflows and read the master document, step documents, revision, graph, logic contract, RSI config, and `rsiState` summary. Both also return the session's `activeFlowId`, plus a one-shot `activeFlowNotice` after the user switches the active workflow in Studio — the agent should then run the switched workflow and ignore earlier instructions about other workflows; without a notice, keep the conversation seamless. |
-| `flow_put` | Import or atomically update a complete flow definition (including RSI config). A successful call is already persisted. |
+| `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and a built-in RSI loop. Accepts optional `language`, `rsi` (`benchmark`, `metric`, `loss`, `target`, `window`), and `skill_slug` (`dsf-*` technical name). |
+| `flow_list` / `flow_read` | Discover workflows and read the master document, step documents, revision, graph, logic contract, RSI config, and `rsiState` summary, plus DSF Skill metadata (`skillName`, `skillDisplayName`, `skillPath`). Both also return the session's `activeFlowId`, plus a one-shot `activeFlowNotice` after the user switches the active workflow in Studio — the agent should then run the switched workflow and ignore earlier instructions about other workflows; without a notice, keep the conversation seamless. |
+| `flow_use` | Activate a DSF Skill by `DSF-*` display name, `dsf-*` technical name, flow id, or slug. Imports the workflow into the current Session when needed, sets it active, and returns its documents and skill metadata so the flowchart and live step tracking follow along. |
+| `flow_put` | Import or atomically update a complete flow definition (including RSI config). A successful call is already persisted, and its `SKILL.md` is rewritten. |
 | `flow_rsi` | Record the post-run benchmark evaluation (`loss` ≥ 0, boolean `passed`, short `note`) and return `iterate` / `confirm` / `stabilize` with the next instruction. `action: "reset"` clears history. It never edits or executes steps. |
 | `flow_evaluate` | Evaluate Boolean gates from upstream values without running Agent steps. |
 | `flow_progress` | Report live step progress for the active workflow. `step_id` + `running`/`done`/`failed`/`skipped` pulses or badges one node; omit `step_id` with `completed`/`cancelled`/`failed` to close the run; `reset` clears the overlay. |
@@ -98,6 +101,18 @@ my-workflow/
 | `flow_delete` | Delete a Session flow or shared template; managed workspaces are moved to trash. |
 
 The Skill is registered reactively when the Harness `skills` service becomes available. Its `SKILL.md` contains real Markdown after frontmatter, so filesystem and runtime providers never return an empty instruction body.
+
+## DSF Skills and resident mode
+
+DeepSeek Flow workflows double as real DSH Skills. The display name always starts with `DSF-`; DSH's technical skill name is the lowercase-kebab form (`DSF-Video Creator` → `dsf-video-creator`, also settable with `skill_slug`). Each generated `SKILL.md` opens with the mandatory `flow_use` call and then maps the workflow's steps to their own `STEP.md` files. Running a DSF Skill activates its workflow, so the matching diagram and live `flow_progress` effects appear in Studio.
+
+The first time you open the DeepSeek Flow tab, the resident prompt asks whether DeepSeek Flow should become your resident Skill. While resident mode is on:
+
+- the complete DeepSeek Flow instructions and an exclusive skill-creation policy are injected into every model step (`deepseek-flow:resident` system-prompt section), so no slash command or skill load is required;
+- the runtime `skill-creator` name is owned by DeepSeek Flow and redirects to `flow_create` / `flow_put` / `flow_use`;
+- the bundled `deepseek-flow` Skill and every `dsf-*` Skill stay available in the normal skill catalog.
+
+The choice is stored globally in `<DSH_HOME>/deepseek-flow/settings.json` and can be switched from the Studio toolbar (`Resident Skill · On/Off`). Turning it off removes both the prompt section and the `skill-creator` alias. Project-level skill files named `skill-creator` still rank above runtime registrations in DSH, so the resident policy explicitly instructs the Agent to ignore them while resident mode is on.
 
 ## Active workflow & cross-session switching
 

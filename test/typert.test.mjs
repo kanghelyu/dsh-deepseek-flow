@@ -40,7 +40,9 @@ test("Typert descriptors cover all registered DeepSeek Flow remote methods", () 
     "topologyFinalize",
     "assistCancel",
     "assistHistory",
-    "models"
+    "models",
+    "resident",
+    "setResident"
   ]) {
     assert.ok(methods.has(method), `missing descriptor for ${method}`);
   }
