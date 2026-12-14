@@ -2,6 +2,15 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.7.1] - 2026-12-15
+
+### Changed
+
+- **Leaned install surface.** The published package now ships only runtime assets (`lib`, `skills`, `cordis.patch.yml`, READMEs, guides, changelog, license) instead of also bundling `src`, tests, scripts, screenshots, development lockfiles, and historical reports.
+- **Consistent DSF identity over RPC.** `dflow/list`, `dflow/allFlows`, and `dflow/revisions` now resolve `skillName`/`skillDisplayName` from the same catalog as tools, so legacy flows without a persisted `skillName` no longer return `null`.
+- **Resident Skill polish.** The first-run resident dialog now overlays the whole Studio instead of only the canvas column, and resident prompt/alias registrations rebind automatically if the Host replaces the `systemPrompt` or `skills` service.
+- Test suite extended to 134 tests.
+
 ## [0.7.0] - 2026-12-15
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "deepseek-flow",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with DSF-* Skills, resident skill mode, executable Boolean gate semantics, live step tracking, and built-in RSI.",
   "license": "MIT",
   "repository": {
@@ -33,25 +33,14 @@
   },
   "files": [
     "lib",
-    "src",
-    "scripts",
-    "test",
-    "examples",
     "skills",
-    "qa/*v9*.png",
-    "docs/images",
     "README.md",
     "README.zh-CN.md",
     "DEEPSEEKFLOW-GUIDE.md",
     "DEEPSEEKFLOW-使用说明.md",
     "CHANGELOG.md",
-    "CODE-QUALITY.md",
     "LICENSE",
-    "QA-REPORT.md",
-    "HANDOFF-0.3.5.md",
-    "cordis.patch.yml",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml"
+    "cordis.patch.yml"
   ],
   "dsh": {
     "bundle": {

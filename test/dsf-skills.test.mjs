@@ -10,7 +10,7 @@ import {
   ensureDsfDisplayName,
   normalizeDsfSlug
 } from "../lib/dsf-skills.js";
-import { installDsfSkillSync, registerTools } from "../lib/index.js";
+import { DeepSeekFlowRemoteService, installDsfSkillSync, registerTools } from "../lib/index.js";
 import { UiStateStore } from "../lib/ui-state.js";
 
 function createHost(root) {
@@ -229,4 +229,35 @@ test("DSF sync backfills SKILL.md for legacy flows and registers their DSF ident
   assert.match(skill, /description: "DSF-Legacy Notes — Legacy flow saved before DSF naming existed\."/);
   assert.equal(registered.get("dsf-legacy-notes")?.metadata?.flowId, created.id);
   assert.match(registered.get("dsf-legacy-notes").content, /DSF-Legacy Notes/);
+});
+
+test("remote list, history and revisions expose derived DSF identity for legacy flows", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dflow-dsf-remote-"));
+  const host = createHost(root);
+  const tools = registeredTools(host);
+  const exec = execFor("session-api");
+
+  const created = await tools.get("flow_create").execute({
+    name: "Legacy API",
+    description: "Flow persisted before DSF identity fields existed.",
+    language: "en"
+  }, exec);
+  await host.store.updateSession("session-api", (state) => ({
+    ...state,
+    flows: state.flows.map((flow) => flow.id === created.id
+      ? { ...flow, name: "Legacy API", skillName: undefined, skillSlug: undefined }
+      : flow)
+  }));
+
+  const service = Object.create(DeepSeekFlowRemoteService.prototype);
+  service.host = host;
+  for (const items of [
+    await service.list("session-api"),
+    await service.allFlows("session-api"),
+    await service.revisions("session-api")
+  ]) {
+    const entry = items.find((flow) => flow.id === created.id);
+    assert.equal(entry.skillName, "dsf-legacy-api");
+    assert.equal(entry.skillDisplayName, "DSF-Legacy API");
+  }
 });

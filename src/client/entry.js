@@ -2574,7 +2574,7 @@ function Studio({ connection, sessionId, language }) {
   );
 
   const residentPromptDialog = residentPromptOpen && React.createElement("div", {
-    className: "df-confirm-backdrop",
+    className: "df-resident-backdrop",
     role: "presentation",
     onPointerDown: (event) => {
       if (event.target === event.currentTarget && !residentBusy) setResidentPromptOpen(false);
@@ -2726,7 +2726,6 @@ function Studio({ connection, sessionId, language }) {
       gatePickerDialog,
       branchPickerDialog,
       connectionWarningDialog,
-      residentPromptDialog,
       toolbar,
       liveBar,
       React.createElement("div", { className: "df-canvas-stage" },
@@ -2775,6 +2774,7 @@ function Studio({ connection, sessionId, language }) {
       assistantSplitter,
       assistantPanel
     ),
+    residentPromptDialog,
     rightSplitter,
     inspector
   );

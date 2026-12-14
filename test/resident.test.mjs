@@ -48,7 +48,7 @@ function fakeSkills() {
   };
 }
 
-  test("resident settings persist as null/true/false without losing other fields", async () => {
+test("resident settings persist as null/true/false without losing other fields", async () => {
   const store = new DflowStore(await mkdtemp(join(tmpdir(), "dflow-resident-settings-")));
   assert.deepEqual(await store.readSettings(), {});
   assert.equal(normalizeResidentSetting(undefined), null);
@@ -59,6 +59,13 @@ function fakeSkills() {
   assert.deepEqual(await store.readSettings(), { other: 1, resident: true });
   await store.updateSettings((settings) => ({ ...settings, resident: false }));
   assert.deepEqual(await store.readSettings(), { other: 1, resident: false });
+});
+
+test("resident settings fall back to defaults when settings.json is malformed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "deepseek-flow-resident-corrupt-"));
+  const store = new DflowStore(dir);
+  await writeFile(join(dir, "settings.json"), "{broken", "utf8");
+  assert.deepEqual(await store.readSettings(), {});
 });
 
 test("resident prompt and creator skill carry the always-on replacement policy", () => {
@@ -106,29 +113,40 @@ test("resident controller registers one prompt section and skill-creator alias, 
   assert.equal(skills.skills.has("skill-creator"), true);
   assert.match(skills.skills.get("skill-creator").content, /DeepSeek Flow/);
 
+  // 服务实例被替换：旧注册被释放，并在新 registry 上重新注册一次。
+  const nextPrompt = fakeSystemPrompt();
+  const nextSkills = fakeSkills();
+  host.systemPrompt = nextPrompt;
+  host.skills = nextSkills;
+  await host.syncResidentSkill();
+  assert.equal(prompt.sections.size, 0);
+  assert.equal(skills.skills.size, 0);
+  assert.equal(nextPrompt.sections.size, 1);
+  assert.equal(nextSkills.skills.size, 1);
+
   // 服务晚绑定/先释放：仍保持恰好一次注册。
   host.systemPrompt = null;
   await host.syncResidentSkill();
-  assert.equal(prompt.sections.size, 0);
-  assert.equal(skills.skills.has("skill-creator"), true);
-  host.systemPrompt = prompt;
+  assert.equal(nextPrompt.sections.size, 0);
+  assert.equal(nextSkills.skills.has("skill-creator"), true);
+  host.systemPrompt = nextPrompt;
   await host.syncResidentSkill();
-  assert.equal(prompt.calls.length, 2);
+  assert.equal(nextPrompt.calls.length, 2);
 
   host.residentEnabled = false;
   await host.syncResidentSkill();
-  assert.equal(prompt.sections.size, 0);
-  assert.equal(skills.skills.size, 0);
-  assert.ok(skills.disposed.includes("skill-creator"));
+  assert.equal(nextPrompt.sections.size, 0);
+  assert.equal(nextSkills.skills.size, 0);
+  assert.ok(nextSkills.disposed.includes("skill-creator"));
 
   host.residentEnabled = true;
   await host.syncResidentSkill();
-  assert.equal(prompt.sections.size, 1);
-  assert.equal(skills.skills.size, 1);
+  assert.equal(nextPrompt.sections.size, 1);
+  assert.equal(nextSkills.skills.size, 1);
   host.disposeResidentPrompt();
   host.disposeResidentCreator();
-  assert.equal(prompt.sections.size, 0);
-  assert.equal(skills.skills.size, 0);
+  assert.equal(nextPrompt.sections.size, 0);
+  assert.equal(nextSkills.skills.size, 0);
 });
 
 test("resident remote methods persist the choice and sync immediately", async () => {
@@ -149,13 +167,6 @@ test("resident remote methods persist the choice and sync immediately", async ()
     skillName: RESIDENT_SKILL_NAME
   });
 
-  test("resident settings fall back to defaults when settings.json is malformed", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "deepseek-flow-resident-corrupt-"));
-    const store = new DflowStore(dir);
-    await writeFile(join(dir, "settings.json"), "{broken", "utf8");
-    const out = await store.readSettings();
-    assert.deepEqual(out, {});
-  });
   await assert.rejects(() => service.setResident({ enabled: "yes" }), /boolean enabled/);
   assert.deepEqual(await store.readSettings(), {});
 

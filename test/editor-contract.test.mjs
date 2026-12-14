@@ -224,7 +224,9 @@ test("client manifest mirrors services and slot packages actually consumed", () 
   assert.deepEqual(JSON.parse(client.match(/const inject = (\[[^;]+\])/)[1]), ["slots", "connection", "locale"]);
   assert.match(client, /ctx\.slots\.inject\("conversation\.view"/);
   assert.ok(manifest.files.includes("lib"));
-  assert.ok(manifest.files.includes("src"));
+  assert.ok(manifest.files.includes("skills"));
+  assert.ok(manifest.files.includes("cordis.patch.yml"));
+  assert.equal(manifest.files.includes("test"), false);
   assert.ok(manifest.exports["./client"]);
 });
 
