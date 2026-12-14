@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.4.2 (cross-session historical workflow dropdown, persistent active workflow, language-aware default naming, independent copy-on-switch, and full reboot survival).
+> Version: 0.6.0 (benchmark-gate prompts, auto-created workflows with built-in RSI, live step tracking, cross-session historical workflow dropdown, persistent active workflow, independent copy-on-switch, and full reboot survival).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---
@@ -12,9 +12,9 @@ DeepSeek Flow is a visual workflow plugin for DeepSeek Harness. Each session has
 - **Left panel**: workflow document tree (`WORKFLOW.md` master outline + one `STEP.md` workspace per step)
 - **Center**: canvas (nodes, arrows, logic gates)
 - **Right panel**: Markdown editor + node properties
-- **Bottom**: AI document assistant (logic validation / single-document optimization / whole-workflow optimization)
+- **Bottom**: AI document assistant (logic validation / single-document optimization)
 
-It only handles **editing the flow + syncing documents + AI review/optimization**. It **does not run workflows** — execution always happens in the current Session by the Agent.
+It handles **editing the flow + syncing documents + AI review/optimization + projecting live step progress + the built-in RSI improvement loop**. It **does not run workflows** — execution always happens in the current Session by the Agent.
 
 ## 2. Install (one command)
 
@@ -31,9 +31,9 @@ The plugin ships with the `deepseek-flow` skill, registered automatically. Trigg
 1. "Build a workflow", "Import a workflow", "Turn this process into a diagram", "Visualize this flow"
 2. Or describe a multi-step task such as "Find papers, download them, read them, and write a summary with term explanations" — any "first… then… finally…" description triggers it.
 
-The Agent then: confirms the step chain → calls `flow_create` to generate the master outline, each `STEP.md`, and the canvas layout → you open the DeepSeek Flow tab to inspect. Later, "execute this workflow" runs it step by step in the Session.
+On a clear request, the Agent's first action is `flow_create`. One call auto-creates the skill/workflow: the master `WORKFLOW.md`, each `STEP.md` workspace, the canvas layout, the routing + benchmark gates, and the built-in RSI loop. It does not ask the user to pre-create a workflow or to decide details the Agent can reasonably fill in; you open the DeepSeek Flow tab to inspect. Later, "execute this workflow" runs it step by step in the Session.
 
-**Language-aware naming**: when calling `flow_create`, the Agent should pass `language: "en"` or `language: "zh"` to match the user's language. Default node labels (`Input`, `Output`, `Step N`) and the default four steps are generated in that language.
+**Language-aware naming**: when calling `flow_create`, the Agent should pass `language: "en"` or `language: "zh"` to match the user's language. Default node labels (`Input`, `Output`, `Step N`), the default four gate steps, generated prose, and the RSI section are written in that language. The optional `rsi` parameter selects the benchmark, metric, loss, target, and stability window.
 
 ## 4. Canvas operations
 
@@ -54,6 +54,33 @@ The Agent then: confirms the step chain → calls `flow_create` to generate the 
 **Active workflow and auto-select**: each Session remembers the workflow it last used. Reopening Studio (including after restarting `dsh web` or the machine) auto-selects it in the dropdown. The history list is read straight from disk, so it is never empty after a reboot. A brand-new Session starts with an empty canvas and a hint to pick a past workflow, import JSON, or ask the Agent to create one.
 
 **Switch notice**: after the user switches workflows in Studio, the next `flow_list`/`flow_read` returns a one-time `activeFlowNotice`. If the user previously asked to run a workflow, the Agent switches to the new `activeFlowId` and ignores earlier run instructions. If the workflow did not change, nothing is said and the conversation stays continuous.
+
+## 4.5 Live step tracking
+
+While the current Session executes a workflow, it calls `flow_progress` to report step transitions. Studio polls the per-session projection and renders it directly on the diagram:
+
+- the `running` node pulses and glows;
+- finished nodes show `done` / `failed` / `skipped` badges;
+- edges around the active step light up, rail steps show status dots, and a live bar under the toolbar shows the current step, status, note, and a **Focus current step** button;
+- the overlay clears when the run is marked `completed` / `cancelled`, when `reset` is called, or after 30 minutes without updates.
+
+Progress is stored in `deepseek-flow/ui-state/runs-<session>.json` and survives reopening Studio. It is a lightweight projection only: no workflow runner, no transcript storage, and no execution history browser.
+
+## 4.6 RSI and benchmark gates
+
+Every workflow created by DeepSeek Flow includes a built-in improvement loop in its prompts and `WORKFLOW.md`:
+
+- **Routing gate (entry)**: who reads it, when to use it, input/output handoff, and branch; no procedural instructions — the executing agent chooses the method.
+- **Benchmark gate**: concrete, verifiable hard gates that define "good"; completion requires evidence for every gate.
+- **RSI contract**: `benchmark`, `metric`, `loss`, `target`, `window` (defaults: `1 - pass rate`, target `0`, window `2`; lower is better). Domain-standard losses include `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, and `1 - rubric pass rate`.
+
+After a run, the current Session calls `flow_rsi` with the measured `loss` (finite, ≥ 0), boolean `passed`, and a short note:
+
+- **iterate** — rewrite the complete workflow with `flow_put` (full flow + revision): shorten and clarify every affected document; never append lessons, logs, or accumulated hints; re-run and record again.
+- **confirm** — keep the documents unchanged, evaluate again, record with `flow_rsi`.
+- **stabilize** — stop changing. When inputs, materials, or environment change, evaluate again and call `flow_rsi`; any failure or revision change restarts the loop.
+
+RSI history lives in `deepseek-flow/ui-state/rsi-<session>.json` and is keyed to the flow revision, so a full rewrite via `flow_put` starts a fresh stability streak. `flow_read` returns `rsi` and `rsiState`. `flow_rsi` never edits or executes steps.
 
 ## 5. Logic gates (condition boxes)
 
@@ -79,7 +106,7 @@ Local validation → main Session Agent review → second validation → atomic 
 
 Rules:
 
-- While a topology draft is pending, **Logic validation** and **Optimize entire workflow** are disabled (grayed out); clicking them shows "Please save the workflow first". Single-document editing and optimization remain available.
+- While a topology draft is pending, **Logic validation** is disabled (grayed out); clicking it shows "Please save the workflow first". Single-document editing and optimization remain available.
 - Moving nodes is **not** a topology change, so no "Apply changes" appears.
 - Markdown prose uses a separate save channel: edits in the Markdown editor write back automatically, independent of topology.
 
@@ -95,12 +122,12 @@ Rules:
 | --- | --- |
 | Logic validation | Validates all Markdown files and arrow relationships, returning errors/warnings (up to 20). Clicking a result navigates to the document or node. |
 | Optimize current document | Optimizes only the selected `WORKFLOW.md` or `STEP.md`. A proposal appears; you must **Accept** or **Reject** it. If the original changed meanwhile, it refuses to overwrite. |
-| Optimize entire workflow | Confirms it is irreversible first, then the Agent rewrites and atomically saves all documents. Fails if any document is missing. |
 
 - Model and reasoning effort: choose via chips at the top of the assistant (follows Session default, or pick off/high/max).
 - Jobs run in an isolated session: switching documents, views, or sessions does not interrupt them; results are restored when you return.
 - Multiple document optimizations can run concurrently; each proposal is kept independently.
 - Each isolated subagent job has a 10-minute default timeout; accepted background jobs remain resumable when you switch documents, views, or sessions.
+- Logic validation and document optimization prompts use the same compact contract: a routing gate, a benchmark gate, and the JSON output contract. Document optimization must never append lessons or grow the document.
 
 ## 9. Interface
 

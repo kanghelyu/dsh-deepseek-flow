@@ -12,6 +12,8 @@ const clientSources = await Promise.all([
 const client = clientSources.join("\n");
 const host = await readFile(new URL("../lib/index.js", import.meta.url), "utf8");
 const documents = await readFile(new URL("../lib/document-workflow.js", import.meta.url), "utf8");
+const agentAssistant = await readFile(new URL("../lib/agent-assistant.js", import.meta.url), "utf8");
+const topologyReview = await readFile(new URL("../lib/topology-review.js", import.meta.url), "utf8");
 const descriptors = await readFile(new URL("../lib/typert.descriptors.js", import.meta.url), "utf8");
 const build = await readFile(new URL("../scripts/build.mjs", import.meta.url), "utf8");
 const ensureDeps = await readFile(new URL("../scripts/ensure-deps.sh", import.meta.url), "utf8");
@@ -97,14 +99,30 @@ test("client visual colors use host theme tokens instead of fixed literals", () 
   assert.doesNotMatch(client, /#[0-9a-fA-F]{3,8}|rgba?\(/);
 });
 
-test("DeepSeekFlow has no run surface or host execution endpoint", () => {
+test("DeepSeekFlow reports live progress without a workflow execution endpoint", () => {
   for (const source of [client, host, descriptors]) {
-    assert.doesNotMatch(source, /dflow\/run/);
+    assert.doesNotMatch(source, /dflow\/run(?!State)/);
     assert.doesNotMatch(source, /dflow\/runs/);
     assert.doesNotMatch(source, /workflowEngine/);
   }
+  assert.match(host, /name:\s*"flow_progress"/);
+  assert.match(client, /dflow\/runState/);
+  assert.match(descriptors, /"runState"/);
   assert.doesNotMatch(host, /name:\s*"flow_runs"/);
   assert.doesNotMatch(client, /className:\s*"df-actionbar"/);
+});
+
+test("DeepSeekFlow shows stored live progress in the Studio without executing a workflow", () => {
+  assert.match(host, /name:\s*"flow_progress"/);
+  assert.match(host, /async runState\(sessionId, flowId\)/);
+  assert.match(client, /remoteCall\(connection, "dflow\/runState"/);
+  assert.match(client, /data-df-live/);
+  assert.match(client, /df-livebar__step/);
+  assert.match(client, /is-run-running/);
+  assert.match(client, /df-node__run/);
+  assert.match(client, /is-run-active/);
+  assert.match(client, /data-run-status/);
+  assert.match(client, /flow_progress/);
 });
 
 test("current Session can read the complete flow and evaluate gates without running Agent steps", () => {
@@ -124,12 +142,9 @@ test("bottom assistant manually delegates validation and optimization to a one-s
   assert.match(client, /dflow\/assist/);
   assert.match(client, /runLogicValidation/);
   assert.match(client, /runDocumentOptimization/);
-  assert.match(client, /runWorkflowOptimization/);
   assert.match(client, /topologyDirty && assistantBusy !== "logic" \? " is-disabled" : ""/);
-  assert.match(client, /topologyDirty && assistantBusy !== "optimize-workflow" \? " is-disabled" : ""/);
   assert.match(client, /setCancelConfirm\(\{ mode: "logic" \}\)/);
   assert.match(client, /setCancelConfirm\(\{ mode: "document" \}\)/);
-  assert.match(client, /setCancelConfirm\(\{ mode: "workflow" \}\)/);
   assert.match(client, /cancelConfirm\.mode === "logic" \? t\.cancelConfirmLogic/);
   assert.match(client, /"data-df-action": "confirm-cancel-agent"/);
   assert.match(client, /"data-df-action": "wait-cancel"/);
@@ -139,8 +154,6 @@ test("bottom assistant manually delegates validation and optimization to a one-s
   assert.doesNotMatch(client, /onClick: runDocumentOptimization/);
   assert.match(client, /"data-df-action": "logic-validation"/);
   assert.match(client, /"data-df-action": "optimize-document"/);
-  assert.match(client, /"data-df-action": "optimize-workflow"/);
-  assert.match(client, /"data-df-action": "confirm-optimize-workflow"/);
   assert.match(client, /acceptOptimization/);
   assert.match(client, /discardOptimization/);
   assert.match(client, /staleSuggestion/);
@@ -149,12 +162,7 @@ test("bottom assistant manually delegates validation and optimization to a one-s
   assert.doesNotMatch(client, /Manual only|全程手动/);
   assert.doesNotMatch(client, /runAssistant\("debug"\)|staticDebug|Static debug|静态 Debug/);
   assert.doesNotMatch(client, /copyForSession|copySession/);
-  assert.equal((client.match(/remoteCall\(connection, "dflow\/assist"/g) ?? []).length, 3);
-  assert.match(client, /mode: "optimize-workflow"/);
-  assert.match(client, /const optimizedFlow =/);
-  assert.match(client, /mergeDocumentEdits\(persistedFlowRef\.current, optimizedFlow/);
-  assert.match(client, /const persistedRevision = persistedRevisionRef\.current\.get\(documentOnly\.id\)/);
-  assert.match(client, /remoteCall\(connection, "dflow\/put", \{ flow: payload, sessionId \}\)/);
+  assert.equal((client.match(/remoteCall\(connection, "dflow\/assist"/g) ?? []).length, 2);
   assert.match(client, /remoteCall\(connection, "dflow\/assistCancel"/);
   assert.match(client, /flex:none/);
   assert.match(client, /beginAssistantResize/);
@@ -165,7 +173,8 @@ test("bottom assistant manually delegates validation and optimization to a one-s
   assert.match(host, /cancelAgentAssist/);
   assert.doesNotMatch(host, /optimizeWorkflowDocument|reviewWorkflow/);
   assert.match(host, /Unsupported dflow\/assist mode/);
-  assert.match(host, /"optimize-workflow"/);
+  assert.doesNotMatch(client, /optimize-workflow/);
+  assert.doesNotMatch(host, /"optimize-workflow"/);
   assert.match(host, /DEFAULT_ASSIST_TIMEOUT_MS = 10 \* 60_000/);
   assert.match(host, /assistantTimeoutMs[\s\S]{0,400}DEFAULT_ASSIST_TIMEOUT_MS/);
 });
@@ -386,6 +395,32 @@ test("bundled skill always has a real body and teaches executable gate JSON", ()
   assert.match(host, /ctx\.inject\(\["skills"\]/);
   assert.match(host, /bundledSkillContent/);
   assert.doesNotMatch(host, /const skills = ctx\.get\("skills"\)/);
+  assert.match(body, /Routing gate/);
+  assert.match(body, /Benchmark gate/);
+  assert.match(body, /flow_create/);
+  assert.match(body, /flow_rsi/);
+  assert.match(body, /never append lessons/);
+  assert.ok(body.length < 7000, `skill body should stay concise, got ${body.length} chars`);
+});
+
+test("RSI is built into scaffolds, documents, tools, and the bundled skill", () => {
+  assert.match(host, /name:\s*"flow_rsi"/);
+  assert.match(host, /normalizeRsiConfig/);
+  assert.match(host, /recordRsiEvaluation/);
+  assert.match(host, /summarizeRsi/);
+  assert.match(host, /rsiState/);
+  assert.match(documents, /normalizeRsiConfig/);
+  assert.match(documents, /## RSI/);
+  assert.match(documents, /flow_rsi/);
+  assert.match(documents, /Routing gate/);
+  assert.match(documents, /Benchmark gate/);
+  assert.match(agentAssistant, /Routing gate/);
+  assert.match(agentAssistant, /Benchmark gate/);
+  assert.match(agentAssistant, /never append lessons/);
+  assert.match(topologyReview, /Routing gate/);
+  assert.match(topologyReview, /Benchmark gate/);
+  assert.match(bundledSkill, /1 - pass rate/);
+  assert.match(bundledSkill, /full rewrite/i);
 });
 
 test("dependency repair prefers registry packages, falls back to DSH, and refuses live-web mutation", () => {

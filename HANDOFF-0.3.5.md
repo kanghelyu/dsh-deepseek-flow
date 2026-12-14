@@ -11,15 +11,15 @@ DeepSeekFlow 编辑流程图、`WORKFLOW.md` 与各步骤 `STEP.md`，并可确�
 - 顶部无效的工作流“新建”按钮已经移除；底部“新建流程框”工具条仍然是有效功能，不得误删。
 - 底部助手最大高度为 440px / 中央区 54%。左侧校验结果、右侧完整 Markdown 各自滚动；右侧决策栏固定在预览顶部，正文滚动不能带走按钮。
 - 单文档优化只发送当前 Markdown。方案只有“接受修改”才写回；“拒绝修改”保留原文；原文变化时禁止旧方案覆盖。
-- 整工作流优化必须先显示不可撤销确认框。确认后 Agent 必须返回 workflow 与每个节点文档的完整文本；漏一份即失败。结果一次调用 `dflow/put` 保存，不进入单文档接受/拒绝流程。
-- 整体优化等待期间若 `documentRevisionRef` 变化，必须拒绝覆盖用户的新编辑。
+- 当前 Session 执行工作流时，通过 `flow_progress` 上报 `running` / `done` / `failed` / `skipped`，Studio 轮询 `dflow/runState` 并高亮节点、连线与步骤栏；`completed` / `cancelled` / `reset` 或 30 分钟无更新后清除覆盖层。该机制仅投影进度，不执行工作流。
 
 ## Agent 契约
 
-- 支持 `logic`、`optimize`、`optimize-workflow` 三种 `dflow/assist` mode。
-- `logic` 只返回 error/warning，最多 20 条关键问题；`optimize` 返回当前文档完整 Markdown；`optimize-workflow` 返回全部文档完整 Markdown。
+- 支持 `logic`、`optimize` 两种 `dflow/assist` mode。
+- `logic` 只返回 error/warning，最多 20 条关键问题；`optimize` 返回当前文档完整 Markdown。
 - 所有请求都使用独立 `requestId`、`AbortController` 和一次性 `SubagentRun`；成功、失败、取消都必须 `await run.dispose()`。
 - 默认超时 75 秒，可由 `assistantTimeoutMs` 配置覆盖。没有 live Agent/provider 时明确报错，不得本地伪造 AI 结果。
+- 进度工具 `flow_progress` 使用活跃工作流或显式 `flow_id`；步骤级更新必须传已存在的 `step_id`，整次结束省略 `step_id`，`reset` 清除进度。
 
 ## 画布与主题红线
 

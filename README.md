@@ -15,7 +15,7 @@
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-DeepSeek Flow turns a `WORKFLOW.md` and its step-level `STEP.md` files into an editable diagram inside DeepSeek Harness. The bundled Skill lets the current Session create and maintain workflows through tools, while the diagram and Markdown remain synchronized and portable.
+DeepSeek Flow turns a `WORKFLOW.md` and its step-level `STEP.md` files into an editable diagram inside DeepSeek Harness. The bundled Skill lets the current Session create and maintain workflows through tools, while the diagram and Markdown remain synchronized and portable. Every workflow it creates carries a built-in benchmark/loss RSI loop.
 
 It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you design, inspect, and improve a workflow; execution remains in the current Session.
 
@@ -34,11 +34,15 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 - **Per-session isolation** — each Harness session keeps its own workflows, with optional shared templates; the canvas toolbar can delete the current workflow or shared template behind a guarded confirm (managed workspaces move to a trash area and can be recovered).
 - **Comfortable large-flow navigation** — collapsible and resizable side panels, pan and zoom, fit-to-view, animated node focus, and independent scrolling regions; node drags commit once on pointer release and background sync polls lightweight revisions, so large graphs stay smooth.
 - **Native theme support** — the interface follows Harness light and dark themes and the active WebUI language.
-- **Manual AI assistance** — run logic validation, optimize one document with review, or optimize the complete workflow.
+- **Manual AI assistance** — run logic validation or optimize one document with a reviewable proposal.
+- **Live step tracking** — when the current Session reports progress with `flow_progress`, the active node pulses and glows in the flowchart, the rail and live bar show the current step, and finished nodes show done/failed badges.
 - **Background AI jobs** — switching documents, views, or sessions does not interrupt accepted jobs; document proposals are restored when you return.
 - **Persistent results and drafts** — logic-validation findings, AI proposals, and unapplied canvas drafts are persisted to disk: view switches, session switches, and `dsh web` restarts lose nothing; they are cleared only by an explicit discard or a successful commit. Markdown edits inside the 650 ms autosave window are flushed immediately when you leave the view.
 - **I/O and memory safeguards** — unchanged documents are never rewritten (autosaves no longer grind the SSD), assist history and drafts live in separate files, result polling uses single-key queries with failure and duration caps, every background poll is cancellable with no leaks, and subagents get a 10-minute default timeout.
-- **A bundled Agent Skill** — installs with the plugin, documents every workflow tool, and includes executable IF/ELSE and Boolean-gate examples.
+- **Auto-created skills with RSI** — on a clear request the bundled Skill calls `flow_create` directly, creating `WORKFLOW.md`, one `STEP.md` workspace per node, routing + benchmark gates, and the built-in RSI loop in one step.
+- **Benchmark-gate prompts** — generated documents and step prompts keep only an entry **routing gate** and a verifiable **benchmark gate** (plus the RSI contract); methods, tools, and procedure stay with the executing agent.
+- **Full-rewrite RSI** — `flow_rsi` records a per-run loss and returns `iterate` (rewrite the whole workflow shorter via `flow_put`, never append lessons), `confirm` (keep and re-evaluate), or `stabilize` (stop until inputs, materials, or environment change). Stability requires consecutive passing evaluations on the same revision.
+- **A bundled Agent Skill** — installs with the plugin, documents every workflow tool, carries compact routing/benchmark-gate contracts and RSI rules, and includes executable IF/ELSE and Boolean-gate examples.
 
 ## Quick start
 
@@ -84,10 +88,12 @@ my-workflow/
 
 | Tool | Purpose |
 | --- | --- |
-| `flow_create` | Create a documented linear or branched workflow and save it in the current Session. |
-| `flow_list` / `flow_read` | Discover workflows and read the master document, step documents, revision, graph, and logic contract. Both also return the session's `activeFlowId`, plus a one-shot `activeFlowNotice` after the user switches the active workflow in Studio — the agent should then run the switched workflow and ignore earlier instructions about other workflows; without a notice, keep the conversation seamless. |
-| `flow_put` | Import or atomically update a complete flow definition. A successful call is already persisted. |
+| `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and a built-in RSI loop. Accepts optional `language` and `rsi` (`benchmark`, `metric`, `loss`, `target`, `window`). |
+| `flow_list` / `flow_read` | Discover workflows and read the master document, step documents, revision, graph, logic contract, RSI config, and `rsiState` summary. Both also return the session's `activeFlowId`, plus a one-shot `activeFlowNotice` after the user switches the active workflow in Studio — the agent should then run the switched workflow and ignore earlier instructions about other workflows; without a notice, keep the conversation seamless. |
+| `flow_put` | Import or atomically update a complete flow definition (including RSI config). A successful call is already persisted. |
+| `flow_rsi` | Record the post-run benchmark evaluation (`loss` ≥ 0, boolean `passed`, short `note`) and return `iterate` / `confirm` / `stabilize` with the next instruction. `action: "reset"` clears history. It never edits or executes steps. |
 | `flow_evaluate` | Evaluate Boolean gates from upstream values without running Agent steps. |
+| `flow_progress` | Report live step progress for the active workflow. `step_id` + `running`/`done`/`failed`/`skipped` pulses or badges one node; omit `step_id` with `completed`/`cancelled`/`failed` to close the run; `reset` clears the overlay. |
 | `flow_finalize_canvas` | After direct file edits, queue Studio's invisible deterministic finalize action and skip a redundant main-Session review. |
 | `flow_delete` | Delete a Session flow or shared template; managed workspaces are moved to trash. |
 
@@ -101,7 +107,7 @@ Each session persists an `activeFlowId` (the workflow last used in Studio) insid
 
 When the user switches workflows mid-conversation, the next `flow_list`/`flow_read` returns an `activeFlowNotice` instructing the agent to run the switched workflow instead of any earlier instruction. The notice fires exactly once; if the active workflow did not change, nothing is said and the conversation continues uninterrupted.
 
-`flow_create` accepts an optional `language` parameter (`"en"` or `"zh"`). The Agent should pass the user's current language so default names (`New Flow` / `新工作流`), default step labels, and default node labels are generated in the right language. The user can still override the name explicitly.
+`flow_create` accepts an optional `language` parameter (`"en"` or `"zh"`) and optional `rsi` config. The Agent should pass the user's current language so default names (`New Flow` / `新工作流`), default step labels, gate prompts, and `WORKFLOW.md` prose are generated in the right language. The user can still override the name explicitly.
 
 ## Logic gates
 
@@ -129,6 +135,22 @@ Gate predicates are deliberately small and deterministic: `truthy`, `falsy`, and
 }
 ```
 
+## RSI and benchmark gates
+
+Every generated workflow ships with a built-in improvement loop. The `WORKFLOW.md` structure block and step prompts carry:
+
+- a **routing gate** at the entry — who reads the document, when to use it, what input/output to hand off, and which branch to take;
+- a **benchmark gate** — concrete, verifiable hard gates that define "good"; completion needs evidence for every gate;
+- an **RSI contract** — `benchmark`, `metric`, `loss`, `target`, and `window` (default `1 - pass rate`, target `0`, window `2`; lower is better).
+
+Domain-standard losses include `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, and `1 - rubric pass rate`. After each run the current Session calls `flow_rsi` with the measured `loss` and boolean `passed`:
+
+- **iterate** — rewrite the complete workflow with `flow_put` (all affected documents, shorter and clearer); never append lessons, logs, or accumulated hints;
+- **confirm** — keep the documents, re-evaluate, and record again;
+- **stabilize** — stop changing; when inputs, materials, or environment change, evaluate again and call `flow_rsi`; failure or a revision change restarts the loop.
+
+RSI history is stored per Session under `ui-state/rsi-<session>.json` and is keyed to the flow revision: a full rewrite through `flow_put` increments the revision and starts a fresh stability streak. `flow_rsi` is a projection tool — DeepSeek Flow still does not execute workflow steps.
+
 ## Reviewed topology transactions
 
 Adding or deleting boxes, gates, arrows, inputs, or outputs **in Studio** creates a local topology draft. Persisting that user-authored draft is an explicit transaction:
@@ -141,7 +163,7 @@ Local validation → current Session Agent review → second validation → atom
 - Markdown is immutable review context: topology review cannot silently rewrite document content.
 - Stale or incomplete revisions are rejected so concurrent writers cannot lose state.
 - Moving a box changes layout only and auto-saves without opening a topology transaction.
-- While a topology draft is pending, logic validation and whole-workflow optimization stay disabled; single-document editing and optimization remain available.
+- While a topology draft is pending, logic validation stays disabled; single-document editing and optimization remain available.
 - Deleted managed workflows and generated step directories move to trash; external custom document roots are never moved automatically.
 
 Direct Session file edits use a separate trusted path:
@@ -160,10 +182,6 @@ Every AI action is started manually. DeepSeek Flow never runs validation or opti
 | --- | --- | --- |
 | **Logic validation** | All workflow documents and arrow relationships | The Agent returns clickable errors and warnings; no file is changed. |
 | **Optimize current document** | The selected `WORKFLOW.md` or `STEP.md` only | A complete proposal appears in the preview. You must **Accept** or **Reject** it. |
-| **Optimize entire workflow** | `WORKFLOW.md` and every `STEP.md` | A warning is shown first. After confirmation, the Agent rewrites and saves the complete set directly. There is no per-document review or built-in undo. |
-
-For whole-workflow optimization, commit or back up important Markdown files first. If a document changes while an optimization is running, DeepSeek Flow refuses to overwrite the newer content.
-
 The assistant uses an isolated Agent job and does not run the workflow. Model and reasoning-effort controls are available in the assistant menu.
 
 Topology review is the exception: it deliberately uses the live current Session Agent because that Session owns the workflow context. Document validation and optimization continue to use isolated one-shot Agent jobs.
@@ -178,6 +196,17 @@ DeepSeek Flow deliberately does **not** provide:
 - a replacement for normal Session interaction.
 
 That boundary keeps the plugin focused: edit and validate in DeepSeek Flow, execute in the Session.
+
+## Live step tracking
+
+DeepSeek Flow projects the current Session's progress onto the flowchart without becoming a workflow runtime. When the Session calls `flow_progress`, Studio polls the per-session projection and:
+
+- flashes and pulses the node whose status is `running`;
+- shows `done` / `failed` / `skipped` badges on finished nodes;
+- lights edges around the active step, marks steps in the document rail, and shows a live bar with the current step, status, note, and a **Focus current step** button;
+- clears the overlay when the run is marked `completed` / `cancelled`, when `reset` is called, or after 30 minutes without an update.
+
+Progress lives under the plugin's `ui-state/runs-<session>.json` file and persists across Studio reloads. It contains only step status, timestamps, and short notes: no conversation transcript, no workflow execution engine, and no execution history browser.
 
 ## Local development
 

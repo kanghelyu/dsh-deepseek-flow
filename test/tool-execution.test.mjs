@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { DflowStore } from "../lib/dflow-store.js";
-import { isMissingLegacyStateError, registerTools } from "../lib/index.js";
+import { registerTools } from "../lib/index.js";
 import { UiStateStore } from "../lib/ui-state.js";
 
 function createHost(root) {
@@ -95,10 +95,4 @@ test("real flow tool executors reject malformed stringified JSON instead of fall
     () => tools.get("flow_create").execute({ name: "Wrong shape", steps: "{}" }, exec),
     /steps must be a JSON array/
   );
-});
-
-test("only the missing legacy state file is treated as a normal first-install migration state", () => {
-  assert.equal(isMissingLegacyStateError({ code: "ENOENT", path: "/tmp/harness-flow/state.json" }), true);
-  assert.equal(isMissingLegacyStateError({ code: "ENOENT", path: "/tmp/deepseek-flow/shared.json" }), false);
-  assert.equal(isMissingLegacyStateError({ code: "EACCES", path: "/tmp/harness-flow/state.json" }), false);
 });

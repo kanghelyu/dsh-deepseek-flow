@@ -2,6 +2,43 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.6.0] - 2026-12-14
+
+### Added
+
+- **Built-in RSI for every created workflow.** `flow_create` accepts an optional `rsi` config (`benchmark`, `metric`, `loss`, `target`, `window`); scaffolds, `flow_put`, and cross-session copies persist and normalize it. `WORKFLOW.md` includes a generated `## RSI` section and gate-style Routing/Benchmark gate prose (language-aware).
+- **New agent tool `flow_rsi`.** Records a post-run `loss` (finite ≥ 0), boolean `passed`, and optional note. Returns `iterate` (rewrite the complete workflow via `flow_put`, never append lessons), `confirm` (keep and re-evaluate), or `stabilize` (stop until inputs/materials/environment change), plus `action: "reset"` to clear history. History is persisted per Session in `ui-state/rsi-<session>.json`; the stability streak is keyed to the flow revision.
+- **`flow_read` now returns `rsi` and `rsiState`** (latest loss, best loss, streak, stability, recent evaluations). `flow_create` and `flow_put` return the persisted `language` and `rsi`.
+- **Benchmark-gate prompt contract.** All agent-facing prompts (bundled skill, tool descriptions, scaffold step prompts, AI assistant logic/optimize prompts, topology review prompt) now carry a routing gate, a benchmark gate, and an explicit output contract; procedural instructions and bloat were removed.
+- **Rewritten bundled skill.** `flow_create` is the mandatory first action for a clear request, replacing skill-creator-style pre-creation. The skill documents the two gates, domain-standard loss functions, full-rewrite/no-append RSI protocol, gate JSON, progress reporting, and concise error fixes.
+
+### Changed
+
+- Default scaffold step labels/prompts are now concise routing/benchmark gate prompts; `WORKFLOW.md` uses an entry routing gate and benchmark gate instead of procedural execution conventions. Existing logic-contract and bounded-feedback headings are unchanged.
+- `flow_create` description now targets any skill or multi-step workflow; it auto-creates the workspace, router, benchmark gate, and RSI loop in one call.
+- Package version bumped to 0.6.0; test suite extended to 121 tests.
+
+## [0.5.0] - 2026-12-14
+
+### Added
+
+- **Live step tracking on the flowchart**. New agent tool `flow_progress` reports step status (`running` / `done` / `failed` / `skipped`) and run end (`completed` / `cancelled` / `failed` / `reset`) for the active workflow. Studio polls the new `dflow/runState` projection every second while a run is active and renders:
+  - a pulsing ring, glow, and status badge on the running node;
+  - done / failed / skipped node badges and edge highlighting around the active step;
+  - status dots in the document rail and a live bar under the toolbar with current step, note, and a **Focus current step** button.
+- Progress is persisted per Session under `ui-state/runs-<session>.json`, survives reopening Studio, and expires stale runs after 30 minutes. It is a lightweight projection only — no workflow execution engine.
+- DSH runtime target raised to 0.3.0-rc.2 with matching dependency versions and `engines.dsh` / `peerDependencies`; new unit and contract tests for run tracking, progress tools, persistence, and UI contracts.
+
+### Removed
+
+- Removed the irreversible **whole-workflow AI optimization** mode (`optimize-workflow`), its confirmation dialog, host schema, prompts, and tests. Use the reviewable single-document optimization instead.
+- Removed legacy `harness-flow` state migration and the obsolete `TOOL_RUNTIME_SCHEDULER` workaround for older dsh-tools releases.
+
+### Changed
+
+- Updated README, Chinese README, user guide, bundled skill (`skills/deepseek-flow/SKILL.md`), and QA notes for live progress and the trimmed assistant.
+- Skill now instructs the Agent to call `flow_progress` when starting and finishing each step of a workflow.
+
 ## [0.4.2] - 2026-08-19
 
 ### Fixed

@@ -3,10 +3,8 @@ import test from "node:test";
 import {
   buildLogicPrompt,
   buildOptimizePrompt,
-  buildWorkflowOptimizePrompt,
   cancelAgentAssist,
   normalizeLogicResult,
-  normalizeWorkflowOptimizationResult,
   parseAgentJson,
   runAgentAssist
 } from "../lib/agent-assistant.js";
@@ -35,6 +33,8 @@ test("logic Agent prompt contains every Markdown document and graph edge", () =>
   assert.match(prompt, /\"logicContract\":\{\"version\":1/);
   assert.match(prompt, /never treat AND\/OR\/XOR/);
   assert.match(prompt, /Do not run the workflow/);
+  assert.match(prompt, /Routing gate/);
+  assert.match(prompt, /Benchmark gate/);
 });
 
 test("logic Agent prompt keeps feedback policy separate from condition branches", () => {
@@ -56,30 +56,9 @@ test("single-document Agent prompt includes only the selected Markdown content",
   assert.match(prompt, /INPUT_ONLY/);
   assert.match(prompt, /保留标题/);
   assert.doesNotMatch(prompt, /MASTER_ONLY|OUTPUT_ONLY/);
-});
-
-test("whole-workflow optimization prompt includes every document and returns complete replacements", () => {
-  const flow = flowFixture();
-  const prompt = buildWorkflowOptimizePrompt(flow, "保持标题");
-  assert.match(prompt, /MASTER_ONLY/);
-  assert.match(prompt, /INPUT_ONLY/);
-  assert.match(prompt, /OUTPUT_ONLY/);
-  assert.match(prompt, /保持标题/);
-  assert.match(prompt, /exactly once/);
-  const result = normalizeWorkflowOptimizationResult(flow, {
-    summary: "done",
-    documents: [
-      { documentId: "workflow", content: "# Better workflow" },
-      { documentId: "input", content: "# Better input" },
-      { documentId: "02-output/STEP.md", content: "# Better output" }
-    ]
-  }, { provider: "spawn" });
-  assert.equal(result.mode, "optimize-workflow");
-  assert.equal(result.documents.length, 3);
-  assert.equal(result.documents[2].documentId, "output");
-  assert.throws(() => normalizeWorkflowOptimizationResult(flow, {
-    documents: [{ documentId: "workflow", content: "# Incomplete" }]
-  }), /omitted workflow documents/);
+  assert.match(prompt, /Routing gate/);
+  assert.match(prompt, /Benchmark gate/);
+  assert.match(prompt, /never append lessons/);
 });
 
 test("Agent JSON parsing accepts fenced output and normalizes clickable document targets", () => {
@@ -148,39 +127,14 @@ test("manual assist starts a one-shot child Agent, returns its structured result
   assert.equal(host.assistRuns.size, 0);
 });
 
-test("whole-workflow assist uses the dedicated schema and disposes after a complete result", async () => {
-  let startRequest;
-  let disposed = 0;
+test("whole-workflow optimization mode is rejected before starting a child Agent", async () => {
+  let started = 0;
   const host = {
     agentCtx: {
-      agents: {
-        get: () => ({ id: "session-a" }),
-        async create(options) {
-          return { agent: { id: `isolated-${options.sessionId}` }, async dispose() { disposed += 1; } };
-        }
-      },
+      agents: { get: () => ({ id: "session-a" }) },
       subagents: {
         list: () => ["spawn"],
-        getProvider: () => ({ capabilities: { outputSchema: true } }),
-        async start(_provider, request) {
-          startRequest = request;
-          return {
-            id: "workflow-agent",
-            result: Promise.resolve({
-              stopReason: "completed",
-              structured: {
-                summary: "optimized",
-                documents: [
-                  { documentId: "workflow", content: "# Workflow v2" },
-                  { documentId: "input", content: "# Input v2" },
-                  { documentId: "output", content: "# Output v2" }
-                ]
-              },
-              output: []
-            }),
-            async dispose() { disposed += 1; }
-          };
-        }
+        async start() { started += 1; throw new Error("must not start"); }
       }
     },
     assistantProvider: undefined,
@@ -188,16 +142,11 @@ test("whole-workflow assist uses the dedicated schema and disposes after a compl
     assistControllers: new Map(),
     assistRuns: new Map()
   };
-  const result = await runAgentAssist(host, {
-    sessionId: "session-a",
-    requestId: "request-workflow",
-    flow: flowFixture(),
-    mode: "optimize-workflow"
-  });
-  assert.match(startRequest.label, /整体优化/);
-  assert.equal(startRequest.outputSchema.required[1], "documents");
-  assert.equal(result.documents.length, 3);
-  assert.equal(disposed, 1);
+  await assert.rejects(
+    runAgentAssist(host, { sessionId: "session-a", requestId: "request-workflow", flow: flowFixture(), mode: "optimize-workflow" }),
+    /Unsupported Agent assistance mode: optimize-workflow/
+  );
+  assert.equal(started, 0);
 });
 
 test("explicit assistant selection with provider outranks host config and session default", async () => {

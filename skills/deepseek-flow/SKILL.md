@@ -1,101 +1,69 @@
 ---
 name: deepseek-flow
 description: >-
-  Build, import, inspect, and maintain DeepSeek Flow visual workflows with
-  Markdown step workspaces and deterministic Boolean gates.
+  Create, run, and RSI-improve DeepSeek Flow skills or visual workflows with
+  Markdown step workspaces, deterministic Boolean gates, and a benchmark/loss loop.
 ---
 
 # DeepSeek Flow
 
-Use this skill whenever the user wants to build, import, visualize, or modify a multi-step workflow. Once the request is clear, call the tool directly; do not ask the user to confirm details again.
+Routing gate: use this skill for any skill, SOP, multi-step task, or workflow the user wants created, imported, run, improved, or visualized. On a clear request, your first action is the tool call `flow_create` — never ask the user to pre-create a workflow and never ask for details you can reasonably fill. It replaces skill-creator: one call creates the skill/workflow, its `WORKFLOW.md` + `STEP.md` workspaces, router, benchmark gate, and built-in RSI.
 
-## Creating and updating
+## Prompt contract (all documents and steps)
 
-- Prefer `flow_create` for new workflows. It creates `WORKFLOW.md`, one `STEP.md` workspace per step, and the canvas nodes and edges.
-- To update an existing workflow, first call `flow_read` to get the current `revision`, then call `flow_put` with that `expected_revision`.
-- A successful `flow_create` or `flow_put` already persists the topology. Do **not** ask the user to click "Apply changes" in Studio, and do **not** send the same topology back to the main Session for review. Studio syncs by `revision` automatically.
-- If you edit an existing workflow's `WORKFLOW.md`, `STEP.md`, or definition files directly (without using `flow_put`) and the edit changes nodes, gates, or arrows, call `flow_finalize_canvas` after the file changes, passing the workflow `id` (and preferably the `expected_revision` from `flow_read`). It triggers an invisible deterministic finalize in Studio and saves directly without another main-Session review.
-- Even if you forget `flow_finalize_canvas`, Studio falls back to detecting that no canvas edit event occurred and presses the same hidden finalize path automatically. Canvas drafts created by the user in Studio still require "Apply changes".
-- Ordinary execution edges must be acyclic. For bounded retries, add an explicit feedback edge: `{"source":"review","target":"implement","feedback":{"maxIterations":3,"exitCondition":"quality check passed"}}`. Feedback edges must have an integer limit between 1 and 1000 and a non-empty `exitCondition`. They do not participate in single-pass Boolean gate evaluation and do not auto-run Agent steps; the current Session must control each retry according to `WORKFLOW.md`.
+Write only two gates, plus RSI:
 
-## Naming language
+1. **Routing gate (entry):** who reads this, when to use it, what input/output to hand off, and which branch to take. Do not prescribe methods, tools, or step-by-step procedure; the executing agent chooses them.
+2. **Benchmark gate (what "good" means):** concrete, verifiable hard gates. Completion requires evidence for every gate; no evidence means fail.
+3. **RSI:** `benchmark`, `metric`, `loss`, `target`, `window`. Use an industry-standard loss for the domain: `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, `1 - rubric pass rate`; use human/KL/regret only where standard. Default: `1 - pass rate`, target 0, window 2. Lower is better.
 
-- Use concise workflow names in the user's language. If the user did not specify a name, `flow_create` generates a default name in the language you pass.
-- Pass `language: "en"` or `language: "zh"` to `flow_create` so default node labels (`Input`, `Output`, `Step N`) and the default four steps match the user's language. If omitted, the default is Chinese for backward compatibility; you should set it to the language the user is currently using.
+Every RSI pass is a **full rewrite** of the affected workflow prompts: make it shorter and clearer; never append lessons, logs, or accumulated hints. The built-in loop stops when stable and restarts when inputs, materials, or environment change.
 
-## Hard rules for logic gates
+## Create and update
 
-Logic gates compute Boolean values only; they do not understand natural-language conditions:
+- `flow_create` for a new skill/workflow. Pass concise `name`, `description`, `steps`, optional `connections`, `language` (`en`/`zh`), and optional `rsi`. Omit steps for four default gate steps.
+- Existing flow: `flow_read` for the revision, then `flow_put` with the complete flow and `expected_revision`.
+- `flow_create`/`flow_put` persist immediately. Do **not** ask the user to click "Apply changes" in Studio and never resend the same topology to the main Session for review.
+- After direct edits to existing `WORKFLOW.md`/`STEP.md` that change topology, call `flow_finalize_canvas` with id and expected_revision. Do not use it for user canvas drafts.
+- Ordinary edges must be acyclic. Bounded retry: `{"source":"review","target":"implement","feedback":{"maxIterations":3,"exitCondition":"quality check passed"}}` (1..1000, non-empty, no branch). The current Session controls retries.
 
-- `kind` must be `"condition"`.
-- `data.gateType` must be one of `ifElse`, `and`, `or`, `not`, `nand`, `nor`, `xor`, `xnor`.
-- `data.predicate` and `data.inputPredicates` values must be one of `truthy`, `falsy`, `nonEmpty`.
-- Never write `predicate: "user clearly agreed"` or any natural-language rule. When semantic understanding is needed, add an upstream Agent step that outputs JSON Boolean `true` or `false`, then connect it to a condition with `predicate: "truthy"`.
-- `ifElse` and `not` require exactly one incoming edge; aggregate gates require at least two.
-- `ifElse` outgoing edges use `branch: "true"` and `branch: "false"`; other gates use their gate name as the branch label.
+## Gates (JSON)
 
-Reusable IF/ELSE pattern:
+- `condition`: `kind: "condition"`; `data.gateType` is `ifElse`, `and`, `or`, `not`, `nand`, `nor`, `xor`, or `xnor`; `predicate`/`inputPredicates` is `truthy`, `falsy`, or `nonEmpty`. No natural-language predicates: an upstream Agent must output a JSON Boolean.
+- `ifElse`/`not` require exactly one incoming edge; aggregate gates require at least two distinct incoming edges. `ifElse` branches are `true`/`false`; other gates use the gate name. Gates have real Boolean semantics; never treat AND/OR/XOR as labels.
 
 ```json
 {
   "steps": [
-    {
-      "id": "judge-confirmed",
-      "label": "Judge whether user confirmed",
-      "kind": "agent",
-      "prompt": "Only judge whether the user has explicitly confirmed. Output JSON Boolean true or false and nothing else."
-    },
-    {
-      "id": "gate-confirmed",
-      "label": "Confirmed?",
-      "kind": "condition",
-      "data": { "gateType": "ifElse", "predicate": "truthy" }
-    },
-    { "id": "finalize", "label": "Finalize", "prompt": "Execute the finalize step." },
-    { "id": "revise", "label": "Revise", "prompt": "Revise according to the feedback." }
+    { "id": "judge", "kind": "agent", "prompt": "Routing gate: judge whether the user confirmed. Benchmark gate: output JSON Boolean true/false only." },
+    { "id": "gate", "label": "Confirmed?", "kind": "condition", "data": { "gateType": "ifElse", "predicate": "truthy" } },
+    { "id": "finalize", "prompt": "Routing gate: finalize the task. Benchmark gate: all hard gates pass with verifiable evidence." },
+    { "id": "revise", "prompt": "Routing gate: revise from feedback. Benchmark gate: all hard gates pass with verifiable evidence." }
   ],
   "connections": [
-    { "source": "input", "target": "judge-confirmed" },
-    { "source": "judge-confirmed", "target": "gate-confirmed" },
-    { "source": "gate-confirmed", "target": "finalize", "branch": "true" },
-    { "source": "gate-confirmed", "target": "revise", "branch": "false" },
+    { "source": "input", "target": "judge" },
+    { "source": "judge", "target": "gate" },
+    { "source": "gate", "target": "finalize", "branch": "true" },
+    { "source": "gate", "target": "revise", "branch": "false" },
     { "source": "finalize", "target": "output" },
     { "source": "revise", "target": "output" }
   ]
 }
 ```
 
-For an AND gate with multiple checks, every upstream check Agent should output a Boolean. The AND node uses `data: {"gateType":"and","predicate":"truthy"}` with at least two incoming edges, and outgoing edges use `branch:"and"`.
+Use `flow_evaluate` with `{ "upstream-id": true }` to verify gate truth propagation.
 
-After creation, use `flow_evaluate` with `{ "upstream-node-id": true/false }` to verify truth propagation. It only evaluates logic gates; it does not run Agent steps.
+## Run, progress, and RSI
 
-## Reading and executing
+- Call `flow_list` or `flow_read` before use. If `activeFlowNotice` is present, the user switched in Studio: use `activeFlowId`, ignore earlier run instructions, and briefly confirm. If absent, stay silent. Do not proactively suggest switching workflows.
+- Execute in the current Session by reading `WORKFLOW.md` and each `STEP.md`. Report with `flow_progress`: `(step_id, status: "running")` before a step, then `done`/`failed`/`skipped`; end the run with `(status: "completed"|"cancelled"|"failed")` and no `step_id`; `(status: "reset")` clears. Progress is a projection only.
+- After every run call `flow_rsi` with the actual `loss` (finite number ≥ 0), boolean `passed`, and a short `note`. Follow its `decision`:
+  - `iterate` → rewrite the complete workflow with `flow_put` (full flow, `expected_revision`); update every affected document, keep it shorter, never append lessons; re-run and call `flow_rsi` again.
+  - `confirm` → keep documents unchanged, evaluate again, record with `flow_rsi`.
+  - `stabilize` → stop changing. When inputs, materials, or environment change, evaluate again and call `flow_rsi`; any failure or revision change restarts the loop.
+- `flow_rsi` accepts `flow_id` (default active) and `action: "reset"` to clear history. `flow_read` returns `rsi` config and `rsiState` (latest loss, streak, stable, recent).
+- Delete with `flow_delete` (`shared: true` for shared templates).
 
-- `flow_list` lists workflows available in the current Session plus shared templates, and marks the active workflow (`activeFlowId` = the workflow last selected in Studio).
-- `flow_read` returns the master outline, step documents, and `logicContract`.
-- Actual execution is always done by the current Session following `WORKFLOW.md` and each `STEP.md`. DeepSeek Flow handles editing, persistence, and deterministic gate evaluation.
-- Delete a workflow with `flow_delete` (pass `shared: true` for shared templates). Plugin-managed document workspaces are moved to a trash area; external custom directories are never moved.
+Errors: `revision changed` → `flow_read` again (use `force: true` only intentionally); `cycle detected` → mark only real retries as feedback; gate arity/branch/predicate errors → follow the gate rules above; `hidden finalize expired` → call `flow_finalize_canvas` again.
 
-## Active workflow and switch notice
-
-- The user can switch to **any historical workflow** from the Studio toolbar dropdown (including workflows created in other Sessions). Switching imports an independent copy of its document workspace into the current Session (external custom `docRoot`s are referenced, not copied) and persists `activeFlowId`.
-- Before running or reading a workflow, call `flow_list` (or `flow_read`):
-  - If the response contains `activeFlowNotice`, the user just switched the active workflow in Studio. If the user previously asked to run a workflow in this conversation, immediately use the workflow pointed to by `activeFlowId`, **ignore earlier instructions about running other workflows**, and briefly confirm the switch to the user.
-  - If there is no `activeFlowNotice`, the active workflow has not changed. Maintain conversation continuity; do not mention switching or "ignored instructions".
-- Each Session auto-selects the workflow it last used. A brand-new Session starts with an empty canvas and a hint to pick a past workflow from the dropdown, import JSON, or ask you to create one.
-- The dropdown history is read straight from disk, so it stays fully populated after `dsh web` restarts or a machine reboot.
-- Do not proactively suggest switching workflows; only respond to `activeFlowNotice` or an explicit user request.
-
-## Common errors and fixes
-
-| Error keyword | Cause | Fix |
-| --- | --- | --- |
-| `revision changed` | Someone else wrote the files before your update | Call `flow_read` again to get the latest `revision`, then resubmit; use `force: true` only when you intend to overwrite |
-| `cycle detected in ordinary execution edges` | Ordinary edges form an unbounded cycle | Mark only real bounded retry back-edges as `feedback:{maxIterations,exitCondition}`; keep other ordinary edges acyclic |
-| `feedback edge` | Feedback edge missing limit/exit condition or closing an ordinary path | Set an integer `maxIterations` between 1 and 1000, provide a non-empty `exitCondition`, and ensure the target can return to the source via ordinary edges |
-| `reuses true/false branch` | IF/ELSE branch connected to two targets | Each branch can have only one target; use an aggregate gate for fan-out |
-| `requires at least two incoming` | Aggregate gate has too few inputs | AND/OR/NAND/NOR/XOR/XNOR need at least two incoming edges |
-| `unsupported predicate` | Predicate is natural language | Use only `truthy`/`falsy`/`nonEmpty`; semantic judgment must come from an upstream Agent Boolean output |
-| `hidden finalize expired` | `flow_finalize_canvas` queued for more than 30 minutes | Call it again |
-
-After creating or updating a workflow, tell the user to open the DeepSeek Flow tab to view it. Do not prompt them to apply the same change again.
+After creating or updating, tell the user to open the DeepSeek Flow tab; do not prompt them to apply the same change again.

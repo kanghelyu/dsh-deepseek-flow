@@ -3,7 +3,7 @@ import { gateBranchForEdge, normalizeGateType } from "../../lib/condition-gates.
 import { isFeedbackEdge } from "../../lib/graph-analysis.js";
 import { branchDisplayLabel } from "./graph-model.js";
 
-function FlowNode({ data, selected, copy }) {
+function FlowNode({ data, selected, copy, runStatus }) {
   const kind = data.kind ?? "agent";
   const kindLabel = kind === "condition"
     ? `${copy.nodeKind[kind]} · ${copy.gateType[normalizeGateType(data.gateType)]}`
@@ -12,7 +12,10 @@ function FlowNode({ data, selected, copy }) {
     React.createElement("div", { className: "df-node__kind" }, kindLabel),
     React.createElement("div", { className: "df-node__label" }, String(data.label ?? kind)),
     (data.prompt || data.instructions) ? React.createElement("div", { className: "df-node__prompt" }, String(data.prompt ?? data.instructions)) : null,
-    data.docPath ? React.createElement("div", { className: "df-node__file" }, String(data.docPath)) : null
+    data.docPath ? React.createElement("div", { className: "df-node__file" }, String(data.docPath)) : null,
+    runStatus
+      ? React.createElement("span", { className: `df-node__run is-${runStatus}` }, String(copy.liveRunStepStatus?.[runStatus] ?? runStatus))
+      : null
   ];
   return React.createElement("div", { className: `df-node df-node--${kind}${selected ? " is-selected" : ""}` }, children);
 }
@@ -21,6 +24,14 @@ const GRAPH_NODE_WIDTH = 208;
 const GRAPH_NODE_HEIGHT = 116;
 export const GRAPH_MIN_ZOOM = 0.5;
 const GRAPH_MAX_ZOOM = 2.5;
+
+function runStepMap(run) {
+  const steps = run?.steps;
+  if (!steps) return new Map();
+  if (Array.isArray(steps)) return new Map(steps.filter((step) => step?.stepId).map((step) => [step.stepId, step]));
+  if (typeof steps === "object") return new Map(Object.entries(steps));
+  return new Map();
+}
 
 function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
@@ -79,6 +90,7 @@ export function GraphCanvas({
   nodes,
   edges,
   copy,
+  run,
   selectedNode,
   selectedEdge,
   onInit,
@@ -109,6 +121,8 @@ export function GraphCanvas({
   const renderNodes = useMemo(() => liveDrag
     ? nodes.map((node) => node.id === liveDrag.id ? { ...node, position: liveDrag.position } : node)
     : nodes, [nodes, liveDrag]);
+  const runSteps = useMemo(() => runStepMap(run), [run]);
+  const runIsActive = run?.status === "running";
   // fitView/focusNode 读取 ref 而不是闭包里的 nodes，从而保持引用稳定：
   // onInit 只触发一次，父组件不必因节点增删而反复 setState。
   const nodesRef = React.useRef(renderNodes);
@@ -391,6 +405,12 @@ export function GraphCanvas({
     const geometry = graphEdgeGeometry(edge, byId, feedbackLane(edges, edge));
     if (!geometry) continue;
     const selected = selectedEdge === edge.id;
+    const sourceRun = runSteps.get(edge.source)?.status ?? null;
+    const targetRun = runSteps.get(edge.target)?.status ?? null;
+    const edgeRunActive = runIsActive && (sourceRun === "running" || targetRun === "running");
+    const edgeRunDone = sourceRun === "done" && targetRun === "done";
+    const edgeRunFailed = sourceRun === "failed" || targetRun === "failed";
+    const edgeRunClass = edgeRunActive ? " is-run-active" : edgeRunFailed ? " is-run-failed" : edgeRunDone ? " is-run-done" : "";
     const displayLabel = isFeedbackEdge(edge)
       ? `${copy.feedbackEdgeLabel} ${edge.feedback?.maxIterations ?? "?"}`
       : edge.autoLogicLabel
@@ -399,7 +419,7 @@ export function GraphCanvas({
     edgeElements.push(
       React.createElement("g", { key: edge.id, className: "df-graph__edge-group", "data-edge-id": edge.id },
         React.createElement("path", {
-          className: `df-graph__edge${isFeedbackEdge(edge) ? " is-feedback" : ""}${selected ? " is-selected" : ""}`,
+          className: `df-graph__edge${isFeedbackEdge(edge) ? " is-feedback" : ""}${selected ? " is-selected" : ""}${edgeRunClass}`,
           d: geometry.path,
           markerEnd: `url(#${markerIdRef.current})`
         }),
@@ -452,34 +472,37 @@ export function GraphCanvas({
         ),
         edgeElements
       ),
-      renderNodes.map((node) => React.createElement("div", {
-        key: node.id,
-        className: `df-graph__node${draggingNode === node.id ? " is-dragging" : ""}${connectionDraft?.hoverTarget === node.id ? " is-connect-target" : ""}`,
-        style: { left: `${node.position.x}px`, top: `${node.position.y}px` },
-        "data-node-id": node.id,
-        "data-df-connect-target-id": node.id,
-        onPointerDown: (event) => beginNodeDrag(node, event),
-        onClick: (event) => {
-          event.stopPropagation();
-          onNodeSelect?.(node.id);
-        }
-      },
-        React.createElement(FlowNode, { data: node.data, selected: selectedNode === node.id, copy }),
-        React.createElement("button", {
-          type: "button",
-          className: "df-graph__handle df-graph__handle--target",
-          "data-df-target-id": node.id,
-          "aria-label": `Connect into ${String(node.data.label ?? node.id)}`,
-          onPointerDown: (event) => event.stopPropagation()
-        }),
-        React.createElement("button", {
-          type: "button",
-          className: "df-graph__handle df-graph__handle--source",
-          "data-df-source-id": node.id,
-          "aria-label": `Connect from ${String(node.data.label ?? node.id)}`,
-          onPointerDown: (event) => beginConnection(node.id, event)
-        })
-      ))
+      renderNodes.map((node) => {
+        const runStatus = runSteps.get(node.id)?.status ?? null;
+        return React.createElement("div", {
+          key: node.id,
+          className: `df-graph__node${draggingNode === node.id ? " is-dragging" : ""}${connectionDraft?.hoverTarget === node.id ? " is-connect-target" : ""}${runStatus ? ` is-run-${runStatus}` : ""}`,
+          style: { left: `${node.position.x}px`, top: `${node.position.y}px` },
+          "data-node-id": node.id,
+          "data-df-connect-target-id": node.id,
+          onPointerDown: (event) => beginNodeDrag(node, event),
+          onClick: (event) => {
+            event.stopPropagation();
+            onNodeSelect?.(node.id);
+          }
+        },
+          React.createElement(FlowNode, { data: node.data, selected: selectedNode === node.id, copy, runStatus }),
+          React.createElement("button", {
+            type: "button",
+            className: "df-graph__handle df-graph__handle--target",
+            "data-df-target-id": node.id,
+            "aria-label": `Connect into ${String(node.data.label ?? node.id)}`,
+            onPointerDown: (event) => event.stopPropagation()
+          }),
+          React.createElement("button", {
+            type: "button",
+            className: "df-graph__handle df-graph__handle--source",
+            "data-df-source-id": node.id,
+            "aria-label": `Connect from ${String(node.data.label ?? node.id)}`,
+            onPointerDown: (event) => beginConnection(node.id, event)
+          })
+        );
+      })
     ),
     React.createElement("div", { className: "df-graph__controls" },
       React.createElement("button", { type: "button", title: zoomInLabel, "aria-label": zoomInLabel, onClick: () => zoomAtCenter(1.2) }, "+"),

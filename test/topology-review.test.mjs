@@ -31,6 +31,8 @@ test("topology review prompt treats Markdown as immutable context and requests t
   assert.match(prompt, /IMMUTABLE WORKFLOW/);
   assert.match(prompt, /IF\/ELSE and NOT take exactly one truth input/);
   assert.match(prompt, /example issue/);
+  assert.match(prompt, /Routing gate/);
+  assert.match(prompt, /Benchmark gate/);
   assert.deepEqual(TOPOLOGY_REVIEW_OUTPUT_SCHEMA.required, ["summary", "topology"]);
   assert.equal(TOPOLOGY_REVIEW_OUTPUT_SCHEMA.properties.topology.additionalProperties, false);
 });

@@ -1,15 +1,22 @@
 // DeepSeekFlow UI 自动截图（本地 debug 用）：打开 dsh web → 切到 DeepSeek Flow → 截图
 // 用法: node scripts/ui-shot.mjs [输出路径]
 // 可选环境变量:
-//   DF_UA=1 使用 Playwright 默认 Chromium
+//   DF_URL=http://127.0.0.1:3080 指定 DSH Web 地址
+//   DF_CHROMIUM_PATH=... 指定 Chromium 可执行文件（默认使用 Playwright 自带 Chromium）
 //   DF_SESSION_NAME=... 指定会话名
 //   DF_COLOR_SCHEME=light|dark 指定截图主题偏好
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const out = process.argv[2] ?? "/tmp/df-ui.png";
-const executablePath = process.env.DF_UA ? undefined : "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser";
+const root = fileURLToPath(new URL("..", import.meta.url));
+const out = resolve(root, process.argv[2] ?? "qa/ui-shot.png");
+const baseUrl = process.env.DF_URL ?? "http://127.0.0.1:3080";
+const executablePath = process.env.DF_UA ? undefined : process.env.DF_CHROMIUM_PATH || undefined;
 const sessionName = process.env.DF_SESSION_NAME ?? "数学科普动画";
 const colorScheme = process.env.DF_COLOR_SCHEME === "light" ? "light" : "dark";
+await mkdir(dirname(out), { recursive: true });
 
 const browser = await chromium.launch({
   executablePath,
@@ -20,7 +27,7 @@ const context = await browser.newContext({ viewport: { width: 1680, height: 950 
 const page = await context.newPage();
 await page.setExtraHTTPHeaders({ "Cache-Control": "no-cache", Pragma: "no-cache" });
 try {
-  await page.goto(`http://127.0.0.1:3080/?df-client-rev=${Date.now()}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.goto(`${baseUrl}/?df-client-rev=${Date.now()}`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForTimeout(6000); // SPA 首屏
   await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForTimeout(3000);
@@ -72,7 +79,7 @@ try {
       assistantTop: document.querySelector(".df-assistant")?.getBoundingClientRect().top ?? null,
       logicValidationButtons: document.querySelectorAll('[data-df-action="logic-validation"]').length,
       documentOptimizationButtons: document.querySelectorAll('[data-df-action="optimize-document"]').length,
-      workflowOptimizationButtons: document.querySelectorAll('[data-df-action="optimize-workflow"]').length,
+      liveBar: document.querySelectorAll("[data-df-live]").length,
       topNewButtons: [...document.querySelectorAll(".df-toolbar button")].filter((button) => /^(新建|New)$/.test((button.textContent ?? "").trim())).length,
       findingFilterButtons: [...document.querySelectorAll("[data-df-filter]")].map((element) => ({
         tag: element.tagName,
@@ -100,7 +107,7 @@ try {
   if (edgeDiagnostics.splitters !== 2 || edgeDiagnostics.assistantSplitter !== 1) {
     throw new Error(`Resizable panel assertion failed: ${JSON.stringify(edgeDiagnostics)}`);
   }
-  if (edgeDiagnostics.logicValidationButtons !== 1 || edgeDiagnostics.documentOptimizationButtons !== 1 || edgeDiagnostics.workflowOptimizationButtons !== 1 || edgeDiagnostics.topNewButtons !== 0 || edgeDiagnostics.legacyDebugButtons !== 0 || edgeDiagnostics.invalidFindingLevels !== 0) {
+  if (edgeDiagnostics.logicValidationButtons !== 1 || edgeDiagnostics.documentOptimizationButtons !== 1 || edgeDiagnostics.liveBar > 1 || edgeDiagnostics.topNewButtons !== 0 || edgeDiagnostics.legacyDebugButtons !== 0 || edgeDiagnostics.invalidFindingLevels !== 0) {
     throw new Error(`Manual document assistant assertion failed: ${JSON.stringify(edgeDiagnostics)}`);
   }
   if (edgeDiagnostics.findingFilterButtons.length > 0 && (edgeDiagnostics.findingFilterButtons.length !== 2 || edgeDiagnostics.findingFilterButtons.some((item) => item.tag !== "BUTTON" || !["error", "warning"].includes(item.filter)))) {
@@ -140,7 +147,7 @@ try {
   console.log("saved", out, colorScheme);
 } catch (e) {
   console.error("shot failed:", e.message);
-  try { await page.screenshot({ path: "/tmp/df-ui-error.png" }); console.log("error shot saved"); } catch {}
+  try { await page.screenshot({ path: resolve(root, "qa/ui-shot-error.png") }); console.log("error shot saved"); } catch {}
   process.exitCode = 1;
 } finally {
   await browser.close();

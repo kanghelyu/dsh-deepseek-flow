@@ -236,6 +236,50 @@ test("bundled debug and quality workflow resolves every Markdown step", async ()
   assert.match(loaded.workflowContent, /质检不通过/);
 });
 
+test("scaffold carries gate-style prompts and built-in RSI that survives updates", async () => {
+  const testRoot = join(process.cwd(), ".test-tmp");
+  await mkdir(testRoot, { recursive: true });
+  const root = await mkdtemp(join(testRoot, "deepseek-flow-rsi-"));
+  const created = createScaffoldFlow({
+    id: "rsi-flow",
+    name: "RSI Flow",
+    language: "en",
+    rsi: { benchmark: "Tests pass", metric: "pass rate", loss: "1 - pass rate", target: 0.1, window: 3 }
+  });
+
+  assert.equal(created.language, "en");
+  assert.equal(created.rsi.benchmark, "Tests pass");
+  assert.equal(created.rsi.window, 3);
+  const executable = created.nodes.find((node) => node.kind === "agent" && node.data.label === "Execute");
+  assert.match(executable.data.prompt, /^Routing gate:/);
+  assert.match(executable.data.prompt, /Benchmark gate:/);
+
+  const normalized = normalizeDocumentFlow(created, { storageRoot: root, scope: "session-rsi" });
+  const preserved = normalizeDocumentFlow(
+    { ...normalized, rsi: undefined, language: undefined },
+    { storageRoot: root, scope: "session-rsi", previousFlow: normalized }
+  );
+  assert.equal(preserved.rsi.benchmark, "Tests pass");
+  assert.equal(preserved.language, "en");
+
+  const written = await writeFlowDocuments(normalized);
+  const workflow = await readFile(join(written.docRoot, "WORKFLOW.md"), "utf8");
+  assert.match(workflow, /## RSI/);
+  assert.match(workflow, /- Benchmark gate: Tests pass/);
+  assert.match(workflow, /- Loss: 1 - pass rate \(target <= 0\.1, lower is better\)/);
+  assert.match(workflow, /- Stability: 3 consecutive passing evaluations/);
+  assert.match(workflow, /never append lessons/);
+  assert.match(workflow, /## Routing gate/);
+  assert.match(workflow, /## Benchmark gate/);
+
+  const changed = normalizeDocumentFlow(
+    { ...normalized, rsi: { benchmark: "New gate", window: 5 } },
+    { storageRoot: root, scope: "session-rsi", previousFlow: normalized }
+  );
+  assert.equal(changed.rsi.window, 5);
+  assert.equal(changed.rsi.metric, "benchmark pass rate");
+});
+
 test("writeFlowDocuments skips unchanged files to avoid SSD write amplification", async () => {
   const { writeIfChanged } = documentWorkflowInternals;
   const { mkdtemp, stat, writeFile } = await import("node:fs/promises");

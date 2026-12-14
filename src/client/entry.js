@@ -125,6 +125,7 @@ function Studio({ connection, sessionId, language }) {
   const [message, setMessage] = useState(t.ready);
   const [dirty, setDirty] = useState(false);
   const [flowInstance, setFlowInstance] = useState(null);
+  const [runState, setRunState] = useState(null);
   const [gatePickerOpen, setGatePickerOpen] = useState(false);
   const [pendingConnection, setPendingConnection] = useState(null);
   const [feedbackConnectionMode, setFeedbackConnectionMode] = useState(false);
@@ -161,7 +162,6 @@ function Studio({ connection, sessionId, language }) {
   // 上次落盘的草稿负载：内容没变就不发 RPC、不写盘。
   const lastDraftPayloadRef = React.useRef(null);
   const topologyPollRef = React.useRef(null);
-  const [workflowOptimizeConfirm, setWorkflowOptimizeConfirm] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(null);
   const [topologyApplyConfirm, setTopologyApplyConfirm] = useState(false);
   const [topologyApplyBusy, setTopologyApplyBusy] = useState(false);
@@ -358,7 +358,6 @@ function Studio({ connection, sessionId, language }) {
     // 校验结果与优化方案按 flow/文档存取（validationStoreRef / proposalStoreRef +
     // 下方 [currentId, assistantTarget] 恢复 effect），不再在每次加载时清空：
     // 切屏回来、拓扑应用、后台同步都不该让用户没保存的 AI 结果凭空消失。
-    setWorkflowOptimizeConfirm(false);
     setTopologyApplyConfirm(false);
     setTopologyApplyBusy(false);
     if (options.resetDocument !== false) {
@@ -468,6 +467,33 @@ function Studio({ connection, sessionId, language }) {
   }, [connection]);
 
   useEffect(() => {
+    if (!currentId) {
+      setRunState(null);
+      return undefined;
+    }
+    let cancelled = false;
+    let timer = null;
+    let latest = null;
+    setRunState(null);
+    const poll = async () => {
+      try {
+        const next = await remoteCall(connection, "dflow/runState", { sessionId, flowId: currentId });
+        latest = next && typeof next === "object" ? next : null;
+        if (!cancelled) setRunState(latest);
+      } catch {
+        // Keep the last known progress on transient RPC failures.
+      }
+      if (cancelled) return;
+      timer = window.setTimeout(poll, latest?.status === "running" ? 1000 : 2500);
+    };
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [connection, currentId, sessionId]);
+
+  useEffect(() => {
     // 需求 1：从 Host 恢复本 Session 的 assist 结果（切视图/卸载后回来，方案和校验结果不丢）。
     // 先等初始加载完成：showFlow 的结构性重置必须先落定，恢复的结果才不会被覆盖。
     let cancelled = false;
@@ -554,22 +580,6 @@ function Studio({ connection, sessionId, language }) {
               showFlow(entry.result.flow, { resetDocument: false });
               setDirty(false);
             }
-          } else if (entry.mode === "optimize-workflow" && entry.status === "running") {
-            // 整体优化仍在运行：恢复运行态并继续轮询（切屏/切 Session 不丢任务）。
-            const requestId = entry.key.split(":").pop();
-            setAssistantBusy("optimize-workflow");
-            setAssistantOpen(true);
-            setOptimizationProposal(null);
-            setAssistantDraft("");
-            trackPoll(requestId, (finalEntry) => applyWorkflowOptimization(finalEntry, {
-              requestId,
-              flow: null,
-              requireUnchangedRevision: false
-            }));
-          } else if (entry.mode === "optimize-workflow" && entry.status === "done" && entry.result) {
-            // 离开期间已完成：回来后应用（requestId 去重，避免每次挂载重复应用）。
-            const requestId = entry.key.split(":").pop();
-            applyWorkflowOptimization(entry, { requestId, flow: null, requireUnchangedRevision: false });
           }
         }
         if (latestLogic) {
@@ -698,6 +708,17 @@ function Studio({ connection, sessionId, language }) {
     : null, [currentDraftFlow, persistedTopologySignature]);
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selected) ?? null, [nodes, selected]);
   const selectedFlowEdge = useMemo(() => edges.find((edge) => edge.id === selectedEdge) ?? null, [edges, selectedEdge]);
+  const liveRun = useMemo(() => {
+    if (!runState || typeof runState !== "object" || !runState.runId) return null;
+    const steps = Array.isArray(runState.steps)
+      ? Object.fromEntries(runState.steps.filter((step) => step?.stepId).map((step) => [step.stepId, step]))
+      : (runState.steps && typeof runState.steps === "object" ? runState.steps : {});
+    return { ...runState, steps };
+  }, [runState]);
+  const liveStepStatus = (stepId) => liveRun?.steps?.[stepId]?.status ?? null;
+  const liveStepLabel = liveRun?.currentStepId
+    ? (liveRun.currentStepLabel ?? String(nodes.find((node) => node.id === liveRun.currentStepId)?.data?.label ?? liveRun.currentStepId))
+    : null;
 
   const selectFlow = async (id) => {
     if (id === currentId) return;
@@ -1698,138 +1719,6 @@ function Studio({ connection, sessionId, language }) {
     }
   };
 
-  const waitForPersistedFlow = () => new Promise((resolve) => {
-    if (persistedFlowRef.current) { resolve(persistedFlowRef.current); return; }
-    let tries = 0;
-    const timer = setInterval(() => {
-      if (persistedFlowRef.current || ++tries > 50) {
-        clearInterval(timer);
-        resolve(persistedFlowRef.current);
-      }
-    }, 100);
-  });
-
-  const appliedWorkflowAssistRef = React.useRef(null);
-  const isWorkflowAssistApplied = (requestId) => {
-    if (!appliedWorkflowAssistRef.current) {
-      try {
-        appliedWorkflowAssistRef.current = new Set(JSON.parse(window.sessionStorage.getItem("deepseek-flow:applied-workflow-assists") ?? "[]"));
-      } catch {
-        appliedWorkflowAssistRef.current = new Set();
-      }
-    }
-    return appliedWorkflowAssistRef.current.has(requestId);
-  };
-  const markWorkflowAssistApplied = (requestId) => {
-    appliedWorkflowAssistRef.current ??= new Set();
-    appliedWorkflowAssistRef.current.add(requestId);
-    try {
-      window.sessionStorage.setItem("deepseek-flow:applied-workflow-assists", JSON.stringify([...appliedWorkflowAssistRef.current]));
-    } catch {
-      // 会话存储不可用时仅失去切屏去重，不影响结果应用。
-    }
-  };
-
-  const applyWorkflowOptimization = async (entry, { requestId, flow, sourceRevision, requireUnchangedRevision }) => {
-    const stop = (message) => {
-      if (message) setMessage(message);
-      activeAssistRef.current = null;
-      setAssistantBusy(null);
-    };
-    if (entry.status === "cancelled") return stop(t.assistantCancelled);
-    if (entry.status !== "done" || !entry.result) return stop(t.assistantFailed + String(entry.error ?? ""));
-    if (requestId && isWorkflowAssistApplied(requestId)) return;
-    if (!flow) {
-      flow = await waitForPersistedFlow();
-      if (!flow) return stop(t.assistantFailed);
-    }
-    if (requireUnchangedRevision && documentRevisionRef.current !== sourceRevision) return stop(t.workflowChangedDuringOptimization);
-    const result = entry.result;
-    const optimized = new Map((result.documents ?? []).map((document) => [document.documentId, String(document.content ?? "")]));
-    const optimizedFlow = {
-      ...flow,
-      workflowContent: optimized.get("workflow") ?? flow.workflowContent,
-      nodes: flow.nodes.map((node) => {
-        const content = optimized.get(node.id);
-        if (content === undefined) return node;
-        const key = node.kind === "agent" || node.kind === "mapAgent" ? "prompt" : "instructions";
-        return { ...node, data: { ...node.data, [key]: content } };
-      })
-    };
-    const flowId = flow.id;
-    if (documentTimerRef.current) clearTimeout(documentTimerRef.current);
-    documentTimerRef.current = null;
-    ++documentRevisionRef.current;
-    await documentWriteChainRef.current.catch(() => {});
-    const documentOnly = mergeDocumentEdits(persistedFlowRef.current, optimizedFlow, optimizedFlow.nodes);
-    const persistedRevision = persistedRevisionRef.current.get(documentOnly.id);
-    const payload = Number.isInteger(persistedRevision)
-      ? { ...documentOnly, revision: persistedRevision }
-      : documentOnly;
-    const saved = await remoteCall(connection, "dflow/put", { flow: payload, sessionId });
-    persistedFlowRef.current = saved;
-    persistedRevisionRef.current.set(saved.id, Number(saved.revision) || 0);
-    setPersistedTopologySignature(topologySignature(saved));
-    if (requestId) markWorkflowAssistApplied(requestId);
-    if (currentIdRef.current !== flowId) return stop();
-    setFlows((items) => items.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
-    if (topologySignature(optimizedFlow) === topologySignature(saved)) {
-      showFlow(saved, { resetDocument: false });
-      setDirty(false);
-    } else {
-      markCanvasTopologyEdit();
-      const draftNodes = flowToCanvasNodes({ ...optimizedFlow, docs: saved.docs });
-      setNodes(draftNodes);
-      nodesRef.current = draftNodes;
-      setDirty(true);
-    }
-    stop(result.summary ? `${t.workflowOptimized}：${result.summary}` : t.workflowOptimized);
-  };
-
-  const runWorkflowOptimization = async () => {
-    if (!currentFlow) return;
-    if (!persistedFlowRef.current) {
-      setWorkflowOptimizeConfirm(false);
-      setMessage(t.topologyApplyFirst);
-      return;
-    }
-    setWorkflowOptimizeConfirm(false);
-    const agentRequestId = newRequestId();
-    const flow = serializeFlow(currentFlow, nodes, edges);
-    const sourceRevision = documentRevisionRef.current;
-    activeAssistRef.current = { requestId: agentRequestId, mode: "optimize-workflow", cancelled: false };
-    setAssistantOpen(true);
-    setAssistantBusy("optimize-workflow");
-    setOptimizationProposal(null);
-    setAssistantDraft("");
-    try {
-      const accepted = await remoteCall(connection, "dflow/assist", {
-        request: {
-          sessionId,
-          requestId: agentRequestId,
-          flow,
-          mode: "optimize-workflow",
-          instruction: assistantInstruction,
-          ...(assistModel ? { model: assistModel, ...(assistProvider ? { provider: assistProvider } : {}) } : {}),
-          ...(assistEffort ? { reasoningEffort: assistEffort } : {})
-        }
-      });
-      if (!accepted?.accepted) throw new Error("assist not accepted");
-      trackPoll(agentRequestId, (entry) => applyWorkflowOptimization(entry, {
-        requestId: agentRequestId,
-        flow,
-        sourceRevision,
-        requireUnchangedRevision: true
-      }));
-    } catch (error) {
-      if (activeAssistRef.current?.requestId === agentRequestId) {
-        activeAssistRef.current = null;
-        setAssistantBusy(null);
-        setMessage(t.assistantFailed + String(error));
-      }
-    }
-  };
-
   const cancelOptimizeFor = async (target) => {
     const requestId = runningDocs.get(target);
     if (!requestId) return;
@@ -1936,7 +1825,6 @@ function Studio({ connection, sessionId, language }) {
         if (pendingConnection) { setPendingConnection(null); return; }
         if (gatePickerOpen) { setGatePickerOpen(false); return; }
         if (cancelConfirm) { setCancelConfirm(null); return; }
-        if (workflowOptimizeConfirm) { setWorkflowOptimizeConfirm(false); return; }
         if (deleteFlowConfirm && !deleteFlowBusy) { setDeleteFlowConfirm(false); return; }
         if (switchFlowTarget) { setSwitchFlowTarget(null); return; }
         if (topologyApplyConfirm && !topologyApplyBusy) { setTopologyApplyConfirm(false); return; }
@@ -1946,7 +1834,7 @@ function Studio({ connection, sessionId, language }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [assistMenuOpen, cancelConfirm, connectionWarning, deleteFlowBusy, deleteFlowConfirm, gatePickerOpen, pendingConnection, redoGraph, removeSelectedEdge, save, selected, selectedEdge, switchFlowTarget, topologyApplyBusy, topologyApplyConfirm, undoGraph, workflowOptimizeConfirm]);
+  }, [assistMenuOpen, cancelConfirm, connectionWarning, deleteFlowBusy, deleteFlowConfirm, gatePickerOpen, pendingConnection, redoGraph, removeSelectedEdge, save, selected, selectedEdge, switchFlowTarget, topologyApplyBusy, topologyApplyConfirm, undoGraph]);
 
   const addBar = React.createElement("div", { className: "df-addbar" },
     React.createElement("span", { className: "df-node__kind", style: { alignSelf: "center", color: "var(--df-ink-2)" } }, t.addNode),
@@ -2064,7 +1952,8 @@ function Studio({ connection, sessionId, language }) {
       React.createElement("div", { className: "df-docgroup" }, t.stepDocs),
       nodes.map((node, index) => React.createElement("button", {
         key: node.id,
-        className: `df-docitem${activeDoc === node.id ? " is-active" : ""}`,
+        className: `df-docitem${activeDoc === node.id ? " is-active" : ""}${liveStepStatus(node.id) === "running" ? " is-run-running" : ""}`,
+        "data-run-status": liveStepStatus(node.id) ?? undefined,
         onClick: () => chooseDocument(node.id)
       },
         React.createElement("span", { className: "df-docitem__icon" }, String(index + 1).padStart(2, "0")),
@@ -2344,19 +2233,6 @@ function Studio({ connection, sessionId, language }) {
           }
         }, runningDocs.get(assistantTarget) !== undefined ? t.cancelDocOptimize : t.aiOptimize),
         React.createElement("button", {
-          className: `df-btn${topologyDirty && assistantBusy !== "optimize-workflow" ? " is-disabled" : ""}`,
-          "data-df-action": "optimize-workflow",
-          "aria-disabled": topologyDirty && assistantBusy !== "optimize-workflow" ? "true" : undefined,
-          disabled: assistantBusy === "cancelling" && activeAssistRef.current?.mode === "optimize-workflow",
-          onClick: () => {
-            if (assistantBusy === "optimize-workflow") { setCancelConfirm({ mode: "workflow" }); return; }
-            if (topologyDirty) { setMessage(t.topologyPending); return; }
-            setWorkflowOptimizeConfirm(true);
-          }
-        }, assistantBusy === "optimize-workflow" ? t.cancelWorkflowOptimize
-          : assistantBusy === "cancelling" && activeAssistRef.current?.mode === "optimize-workflow" ? "…"
-          : t.aiOptimizeWorkflow),
-        React.createElement("button", {
           className: "df-btn df-assistant__toggle",
           title: assistantOpen ? t.collapseAssistant : t.expandAssistant,
           "aria-label": assistantOpen ? t.collapseAssistant : t.expandAssistant,
@@ -2433,23 +2309,6 @@ function Studio({ connection, sessionId, language }) {
     )
   );
 
-  const workflowConfirmDialog = workflowOptimizeConfirm && React.createElement("div", {
-    className: "df-confirm-backdrop",
-    role: "presentation",
-    onPointerDown: (event) => {
-      if (event.target === event.currentTarget) setWorkflowOptimizeConfirm(false);
-    }
-  },
-    React.createElement("div", { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-workflow-optimize-title" },
-      React.createElement("h3", { id: "df-workflow-optimize-title" }, t.workflowOptimizeTitle),
-      React.createElement("p", null, t.workflowOptimizeWarning),
-      React.createElement("div", { className: "df-confirm__actions" },
-        React.createElement("button", { className: "df-btn", autoFocus: true, onClick: () => setWorkflowOptimizeConfirm(false) }, t.workflowOptimizeCancel),
-        React.createElement("button", { className: "df-btn is-primary", "data-df-action": "confirm-optimize-workflow", onClick: runWorkflowOptimization }, t.workflowOptimizeConfirm)
-      )
-    )
-  );
-
   const cancelConfirmDialog = cancelConfirm && React.createElement("div", {
     className: "df-confirm-backdrop",
     role: "presentation",
@@ -2459,9 +2318,7 @@ function Studio({ connection, sessionId, language }) {
   },
     React.createElement("div", { className: "df-confirm", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "df-cancel-confirm-title" },
       React.createElement("h3", { id: "df-cancel-confirm-title" },
-        cancelConfirm.mode === "logic" ? t.cancelConfirmLogic
-          : cancelConfirm.mode === "workflow" ? t.cancelConfirmWorkflow
-          : t.cancelConfirmDoc),
+        cancelConfirm.mode === "logic" ? t.cancelConfirmLogic : t.cancelConfirmDoc),
       React.createElement("div", { className: "df-confirm__actions" },
         React.createElement("button", { className: "df-btn", "data-df-action": "wait-cancel", autoFocus: true, onClick: () => setCancelConfirm(null) }, t.waitMore),
         React.createElement("button", {
@@ -2711,12 +2568,39 @@ function Studio({ connection, sessionId, language }) {
     }
   });
 
+  const liveBar = currentId && React.createElement("div", {
+    className: `df-livebar${liveRun ? ` is-${liveRun.status}` : ""}`,
+    "data-df-live": liveRun ? liveRun.status : "idle",
+    role: "status",
+    "aria-live": "polite"
+  },
+    React.createElement("span", { className: "df-livebar__dot" }),
+    React.createElement("span", { className: "df-livebar__label" }, t.liveRun),
+    liveRun
+      ? React.createElement("span", { className: "df-livebar__step", title: liveStepLabel ?? "" },
+          `${t.liveRunStatus?.[liveRun.status] ?? liveRun.status}${liveStepLabel ? ` · ${liveStepLabel}` : ""}`)
+      : React.createElement("span", { className: "df-livebar__note" }, t.liveRunHint),
+    liveRun && React.createElement("span", { className: "df-livebar__note", title: liveRun.note ?? "" },
+      liveRun.note ?? (liveRun.status === "running" ? t.liveRunIdle : "")),
+    liveRun?.currentStepId && React.createElement("button", {
+      type: "button",
+      className: "df-livebar__btn",
+      onClick: () => {
+        const stepId = liveRun.currentStepId;
+        setSelected(stepId);
+        setSelectedEdge(null);
+        setActiveDoc(stepId);
+        flowInstance?.focusNode?.(stepId, { duration: 520 });
+        setMessage(`${t.liveRunCurrent}: ${liveStepLabel ?? stepId}`);
+      }
+    }, t.liveRunFocus)
+  );
+
   return React.createElement("div", { className: "df-studio", ref: studioRef, style: studioStyle },
     documentRail,
     leftSplitter,
     React.createElement("div", { className: "df-canvas-shell", ref: canvasShellRef },
       hiddenAgentFinalizeButton,
-      workflowConfirmDialog,
       switchFlowConfirmDialog,
       deleteFlowConfirmDialog,
       cancelConfirmDialog,
@@ -2725,11 +2609,13 @@ function Studio({ connection, sessionId, language }) {
       branchPickerDialog,
       connectionWarningDialog,
       toolbar,
+      liveBar,
       React.createElement("div", { className: "df-canvas-stage" },
         React.createElement(GraphCanvas, {
           nodes,
           edges,
           copy: t,
+          run: liveRun,
           selectedNode: selected,
           selectedEdge,
           onInit: setFlowInstance,

@@ -34,11 +34,15 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 - **按会话隔离**——每个 Harness Session 保存自己的工作流，同时可使用共享模板；画布工具栏可直接删除当前工作流或共享模板（托管工作区移入回收区，可恢复）。
 - **适合大型流程的导航**——左右栏可收起和拖动缩放，支持画布平移、缩放、显示全图、缓动定位与独立滚动区域；拖动流程框只在松手时提交一次，后台同步走轻量 revision 轮询，大图也不掉帧。
 - **原生主题适配**——自动跟随 Harness 明暗主题和 WebUI 界面语言。
-- **手动 AI 辅助**——逻辑校验、单文档优化和整工作流优化都由用户主动触发。
+- **手动 AI 辅助**——逻辑校验和单文档优化都由用户主动触发。
+- **实时步骤追踪**——当前 Session 用 `flow_progress` 上报步骤状态时，流程图中正在执行的节点会闪烁发光，文档栏与实时条同步显示当前步骤，节点结束后显示成功/失败徽标。
 - **后台 AI 任务**——切换文档、视图或会话不会中断已受理任务；回来后仍能看到对应文档的结果。
 - **结果与草稿持久化**——逻辑校验结果、AI 优化方案、未应用的画布草稿都会落盘保存：切视图、切会话、重启 `dsh web` 都不丢；只有你显式丢弃或提交成功后才清除。650ms 防抖窗口内的 Markdown 修改在离开视图时会立即冲刷落盘。
 - **I/O 与内存防护**——文档内容不变不写盘（自动保存不再反复磨损 SSD）、AI 历史与草稿分文件存储、轮询单条查询且有失败/时长双重上限、后台轮询全部可取消不泄漏、子代理默认 10 分钟超时兜底。
-- **内置 Agent Skill**——随插件安装，说明全部工作流工具，并提供可直接执行的 IF/ELSE 与布尔门示例。
+- **自动创建工作流与内置 RSI**——用户提出明确需求时，内置 Skill 直接调用 `flow_create`，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环。
+- **基准门（Benchmark Gate）提示词**——生成的文档与步骤提示只保留入口**路由门**、可验证的**基准门**和 RSI 契约；方法、工具和过程交给执行 Agent 自行决定。
+- **全量重写的 RSI**——`flow_rsi` 记录每次运行的 loss 并返回 `iterate`（通过 `flow_put` 全量重写得更短，禁止追加经验）、`confirm`（保持并复评）或 `stabilize`（停止改动，直到输入、材料或环境变化）。稳定需要同一版本连续多次通过评估。
+- **内置 Agent Skill**——随插件安装，说明全部工作流工具，包含紧凑的路由门/基准门契约与 RSI 规则，并提供可直接执行的 IF/ELSE 与布尔门示例。
 
 ## 快速开始
 
@@ -84,10 +88,12 @@ my-workflow/
 
 | 工具 | 用途 |
 | --- | --- |
-| `flow_create` | 创建线性或分支工作流、生成文档并保存到当前 Session。 |
-| `flow_list` / `flow_read` | 查找工作流，读取总控文档、步骤文档、revision、拓扑和逻辑契约；两者都会返回当前激活的 `activeFlowId`，若用户刚在 Studio 切换了工作流，还会附带一次性 `activeFlowNotice`——Agent 应改用切换后的工作流并忽略早期关于运行其他工作流的指令；无通知则保持对话连续性。 |
-| `flow_put` | 导入或原子更新完整 flow 定义；调用成功即代表已经持久化。 |
+| `flow_create` | 创建任意 skill 或多步骤工作流，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环；接受可选的 `language` 和 `rsi`（`benchmark`、`metric`、`loss`、`target`、`window`）。 |
+| `flow_list` / `flow_read` | 查找工作流，读取总控文档、步骤文档、revision、拓扑、逻辑契约、RSI 配置和 `rsiState` 摘要；两者都会返回当前激活的 `activeFlowId`，若用户刚在 Studio 切换了工作流，还会附带一次性 `activeFlowNotice`——Agent 应改用切换后的工作流并忽略早期关于运行其他工作流的指令；无通知则保持对话连续性。 |
+| `flow_put` | 导入或原子更新完整 flow 定义（含 RSI 配置）；调用成功即代表已经持久化。 |
+| `flow_rsi` | 记录运行后的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `iterate` / `confirm` / `stabilize` 及下一步指令；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
 | `flow_evaluate` | 根据上游值计算布尔门，不运行任何 Agent 步骤。 |
+| `flow_progress` | 上报当前工作流的实时步骤进度：`step_id` + `running`/`done`/`failed`/`skipped` 点亮单个节点；省略 `step_id` 并传 `completed`/`cancelled`/`failed` 结束整次运行；`reset` 清除进度覆盖层。 |
 | `flow_finalize_canvas` | Agent 直接改文件后，排队触发 Studio 的不可见确定性定稿动作，跳过主 Session 重复审核。 |
 | `flow_delete` | 删除 Session 工作流或共享模板；托管工作区会移入回收区。 |
 
@@ -101,7 +107,7 @@ Studio 顶部工具栏的「工作流」下拉列出**全部历史工作流**，
 
 用户在对话中途切换工作流后，下一次 `flow_list`/`flow_read` 会返回一次性 `activeFlowNotice`，指示 Agent 运行切换后的工作流而非早前指令；通知只发一次，激活工作流没变时什么都不说，对话完全连续。
 
-`flow_create` 支持可选 `language` 参数（`"en"` 或 `"zh"`）。Agent 调用时应传入用户当前语言，使默认名称（`New Flow` / `新工作流`）、默认步骤标签和节点标签按用户语言生成；用户仍可显式覆盖名称。
+`flow_create` 支持可选 `language`（`"en"` 或 `"zh"`）和可选 `rsi` 配置。Agent 调用时应传入用户当前语言，使默认名称（`New Flow` / `新工作流`）、默认步骤标签、门控提示和 `WORKFLOW.md` 文案按用户语言生成；用户仍可显式覆盖名称。
 
 ## 条件框与逻辑门
 
@@ -141,7 +147,7 @@ Studio 顶部工具栏的「工作流」下拉列出**全部历史工作流**，
 - Markdown 只作为不可变审查上下文；拓扑审查不能静默改写文档正文。
 - 过期或不完整 revision 会被拒绝，避免并发写入丢失状态。
 - 只移动流程框属于布局变化，会自动保存，不会开启拓扑事务。
-- 拓扑草稿未提交时，逻辑校验和整工作流优化保持禁用；单文档编辑与优化仍可使用。
+- 拓扑草稿未提交时，逻辑校验保持禁用；单文档编辑与优化仍可使用。
 - 删除托管工作流或生成的步骤目录时会移入回收区；外部自定义文档根目录绝不会自动移动。
 
 主 Session 直接修改文件时走另一条可信路径：
@@ -160,10 +166,6 @@ Session 修改文件 → 可选 flow_finalize_canvas 信号 → 确定性校验 
 | --- | --- | --- |
 | **逻辑校验** | 全部工作流文档和箭头关系 | Agent 返回可点击定位的红色错误与黄色警告，不修改任何文件。 |
 | **AI 优化当前文档** | 当前选中的 `WORKFLOW.md` 或 `STEP.md` | 右侧显示完整修改方案；只有点击**接受修改**才会写回，选择**拒绝修改**则保留原文。 |
-| **AI 优化整个工作流** | `WORKFLOW.md` 与全部 `STEP.md` | 先显示风险确认；确认后 Agent 会直接改写并保存整套文档，不提供逐份接受或内置撤销。 |
-
-执行整工作流优化前，建议先提交 Git 或备份重要文档。如果 Agent 工作期间原文发生变化，DeepSeek Flow 会拒绝覆盖更新后的内容。
-
 AI 助手使用隔离的 Agent 任务，但不会运行工作流。你可以在助手菜单里选择模型和思考强度。
 
 拓扑审查是唯一例外：它刻意使用当前 Session 的实时 Agent，因为该 Session 拥有完整工作流上下文；文档校验与优化仍使用隔离的一次性 Agent 任务。
@@ -178,6 +180,33 @@ DeepSeek Flow 明确不提供：
 - 对正常 Session 交互的替代。
 
 这个边界让插件保持轻量：在 DeepSeek Flow 里编辑和校验，在 Session 里真正执行。
+
+## 实时步骤追踪
+
+DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变成工作流运行时。当 Session 调用 `flow_progress` 时，Studio 会轮询按 Session 保存的进度投影：
+
+- 让 `running` 状态的节点闪烁发光；
+- 给已结束节点显示 `done` / `failed` / `skipped` 徽标；
+- 点亮当前步骤相邻连线、在文档栏标记对应步骤，并显示实时进度条（当前步骤、状态、备注和**定位当前步骤**按钮）；
+- 在整次运行被标记为 `completed` / `cancelled`、调用 `reset`，或超过 30 分钟没有更新时清除覆盖层。
+
+进度保存在插件目录的 `ui-state/runs-<session>.json` 中，刷新 Studio 后仍会恢复。它只包含步骤状态、时间和简短备注，不保存对话正文，不包含工作流执行引擎，也没有执行历史浏览器。
+
+## RSI 与基准门
+
+每个生成的工作流都自带改进循环。`WORKFLOW.md` 的结构块与步骤提示只写三件事：
+
+- **路由门**（入口）——谁读、何时用、输入/输出交接什么、走哪条分支；
+- **基准门**——可验证的硬性门槛，定义“什么叫做得好”；每条门槛都需要可验证证据；
+- **RSI 契约**——`benchmark`、`metric`、`loss`、`target`、`window`（默认 `1 - pass rate`、target `0`、window `2`；越低越好）。
+
+领域标准 loss 包括 `1 - pass rate`、`1 - accuracy/F1`、`1 - recall@k/Precision@k`、`1 - test pass rate`、`1 - nDCG@k/MRR`、`1 - rubric pass rate`。每次运行后由当前 Session 调用 `flow_rsi` 记录实测 `loss` 与布尔 `passed`：
+
+- **iterate**——用 `flow_put` 全量重写整个工作流（更新所有受影响的文档，更短更清晰），禁止追加经验、日志或提示；
+- **confirm**——保持文档不变，再次评估并记录；
+- **stabilize**——停止改动；输入、材料或环境变化时重新评估并调用 `flow_rsi`；失败或 revision 变化都会重启循环。
+
+RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，并按 flow revision 计算连续通过次数：一次 `flow_put` 全量重写会提升 revision、重新开始稳定性计数。`flow_rsi` 仍是投影工具——DeepSeek Flow 不执行工作流步骤。
 
 ## 本地开发
 
@@ -228,8 +257,8 @@ deepseek-flow/
 - **看不到 DeepSeek Flow 标签：**用 `dsh web --dump-config` 确认插件已挂载，然后重启 Web profile。
 - **界面还是旧版：**执行 `npm run build`；Host 有变化时重启服务，并对浏览器进行硬刷新。
 - **AI 操作提示没有可用 provider：**先在 Session 或助手菜单中选择可用模型。
-- **整工作流优化被拒绝写入：**通常是 Agent 工作期间原文发生变化，或 Agent 没有返回全部必需文档。请基于最新文件重试。
 - **应用修改被拒绝：**有限重试应使用带正整数 `maxIterations` 和非空 `exitCondition` 的反馈边；其他情况按提示修复普通环路、缺失输入、分支上限或过期 revision，再提交完整拓扑。
+- **流程图没有闪烁进度：**确认当前 Session 执行步骤时调用了 `flow_progress`（步骤开始时 `running`，结束时 `done`/`failed`/`skipped`，整体结束用 `completed`/`cancelled`）；进度按 Session 保存，超过 30 分钟无更新会过期；需要 Agent 重新读取 Skill。
 - **Session 改完文件后仍短暂出现“应用修改”：**等待 Studio 的文件来源兜底判定，或让 Agent 使用工作流 id 和当前 revision 调用 `flow_finalize_canvas`。
 - **Skill 工具返回空正文：**更新插件并重启 `dsh web`；当前版本已内置合法的 `skills/deepseek-flow/SKILL.md`，并会在 `skills` 服务就绪后注册。
 - **删除的工作流想找回：**托管工作区保存在 `deepseek-flow/trash/<日期>/`，把目录复制回 `workspaces/` 即可恢复文档；flow 定义可用导出的 JSON 重新 `flow_put` 导入。
