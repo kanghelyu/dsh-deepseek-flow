@@ -1,3 +1,5 @@
-# 质量检查
+# Quality
 
-执行自动化测试、构建检查、客户端加载冒烟测试和界面截图质检。核对无重叠、无错位、状态反馈清晰，并确认 MD 双向同步没有丢失内容。
+Routing gate: Run the automated tests, build, client smoke test and visual checks.
+
+Benchmark gate: Confirm layout, feedback and Markdown round trips. Attach evidence to each check.

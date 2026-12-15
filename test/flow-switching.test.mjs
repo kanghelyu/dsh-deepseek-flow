@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { DflowStore } from "../lib/dflow-store.js";
-import { registerTools } from "../lib/index.js";
+import { DeepSeekFlowRemoteService, registerTools } from "../lib/index.js";
 import { UiStateStore } from "../lib/ui-state.js";
 
 function createHost(root) {
@@ -72,10 +72,10 @@ test("activating a flow from another session imports an independent copy and per
   assert.equal(firstList.flows.length, 0);
 
   // Studio 在 session-b 下拉里选中了 session-a 的历史工作流 → activate 导入副本。
-  const activated = await tools.get("flow_put").execute({
-    flow: { ...(await host.store.listFlow("session-a", created.id)) }
-  }, execB);
-  assert.equal(activated.ok, true);
+  const studio = Object.assign(Object.create(DeepSeekFlowRemoteService.prototype), { host });
+  const result = await studio.activate({ sessionId: "session-b", flowId: created.id });
+  assert.equal(result.imported, true);
+  const activated = result.flow;
   assert.equal((await host.store.session("session-b")).activeFlowId, activated.id);
 
   // 两个 session 各自持有独立工作区（docRoot 不同），互不影响。

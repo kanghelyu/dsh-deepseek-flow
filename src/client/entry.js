@@ -9,10 +9,13 @@ import {
   gateBranchForEdge,
   normalizeGateType
 } from "../../lib/condition-gates.js";
+import { stepPrompt } from "../../lib/step-prompts.js";
 import { isFeedbackEdge } from "../../lib/graph-analysis.js";
 import { LOGIC_PREDICATES, gateRule } from "../../lib/logic-semantics.js";
 import {
+  documentsChanged,
   mergeDocumentEdits,
+  refreshCanvasDocuments,
   topologyDiff,
   topologyProjection,
   topologySignature,
@@ -27,11 +30,14 @@ import {
   flowToCanvasEdges,
   flowToCanvasNodes,
   graphSnapshot,
+  liveProgress,
   layoutNodes,
+  portableFlow,
   reconnectFlowEdge,
   serializeFlow
 } from "./graph-model.js";
 import { styles } from "./styles.js";
+import { flowSkillSource } from "./skill-menu.js";
 
 
 function loadPositionOverrides(flowId) {
@@ -105,7 +111,95 @@ function keepLayout(key, value) {
   }
 }
 
+// Step IDs (including "workflow" and "input") repeat across skills.
+const reviewKey = (flowId, target) => JSON.stringify([flowId, target]);
+
 // ============ Studio ============
+// Keep Escape local to the modal even while Harness handles Agent shortcuts.
+function dismissDialog(event, busy = false) {
+  if (event.key !== "Escape" || event.nativeEvent?.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!busy) event.currentTarget.close();
+}
+
+function VersionHistory({ connection, sessionId, current, t, onRestore, onClose }) {
+  const dialog = React.useRef(null);
+  const [versions, setVersions] = useState(null);
+  const [revision, setRevision] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const request = useCallback((options) => remoteCall(connection, "dflow/versions", {
+    request: { sessionId, flowId: current.id, ...options }
+  }), [connection, sessionId, current.id]);
+
+  useEffect(() => {
+    let closed = false;
+    dialog.current.showModal();
+    request({}).then((list) => {
+      if (closed) return;
+      setVersions(list);
+      setRevision(list[0]?.revision ?? null);
+    }).catch((reason) => { if (!closed) setError(String(reason)); });
+    return () => { closed = true; };
+  }, [request]);
+
+  useEffect(() => {
+    if (revision === null) return;
+    let stale = false;
+    setPreview(null);
+    setError("");
+    request({ revision }).then((flow) => {
+      if (!stale) setPreview(flow);
+    }).catch((reason) => { if (!stale) setError(String(reason)); });
+    return () => { stale = true; };
+  }, [revision, request]);
+
+  const restore = async () => {
+    setSaving(true);
+    try {
+      const saved = await request({ revision, restore: true, expectedRevision: current.revision });
+      onRestore(saved);
+      onClose();
+    } catch (reason) {
+      setError(String(reason));
+      setSaving(false);
+    }
+  };
+  return React.createElement("dialog", {
+    ref: dialog, className: "df-confirm df-versions", "aria-label": t.versions, onClose,
+    onKeyDown: (event) => dismissDialog(event, saving),
+    onCancel: (event) => { if (saving) event.preventDefault(); }
+  },
+    React.createElement("h3", null, `${t.versions} · ${current.name} · r${current.revision}`),
+    error && React.createElement("p", { role: "alert" }, error),
+    React.createElement("p", null, t.versionRetention),
+    versions?.length === 0 && React.createElement("p", null, t.noVersions),
+    versions?.length > 0 && React.createElement("select", {
+      value: revision, disabled: saving, "aria-label": t.versions,
+      onChange: (event) => setRevision(Number(event.target.value))
+    }, versions.map((item) => {
+      const label = item.original ? (item.revision === 1 ? t.originalVersion : t.earliestVersion)
+        : item.source === "rsi" ? "RSI" : item.source === "restore" ? t.restoredVersion : "";
+      const date = Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toLocaleString() : "";
+      return React.createElement("option", { key: item.revision, value: item.revision },
+        [`r${item.revision}`, label, date, item.name].filter(Boolean).join(" · "));
+    })),
+    preview && React.createElement("div", { className: "df-versions__docs" },
+      React.createElement("pre", null, preview.workflowContent),
+      preview.nodes.map((node) => React.createElement("details", { key: node.id },
+        React.createElement("summary", null, preview.docs?.[node.id] ?? node.id),
+        React.createElement("pre", null, node.data?.prompt ?? node.data?.instructions)))),
+    React.createElement("div", { className: "df-confirm__actions" },
+      React.createElement("button", { className: "df-btn", onClick: onClose, disabled: saving }, t.closeScores),
+      React.createElement("button", {
+        className: "df-btn is-primary", "data-df-action": "restore-version", onClick: restore,
+        disabled: saving || !preview || preview.revision !== revision
+      }, t.restoreVersion))
+  );
+}
+
 function Studio({ connection, sessionId, language }) {
   const t = useMemo(() => text(language), [language]);
   const [flows, setFlows] = useState([]);
@@ -117,15 +211,26 @@ function Studio({ connection, sessionId, language }) {
   const [selected, setSelected] = useState(null);
   const [selectedEdge, setSelectedEdge] = useState(null);
   const [activeDoc, setActiveDoc] = useState("workflow");
-  const [documentsOpen, setDocumentsOpen] = useState(() => storedBoolean("deepseek-flow:left-open", window.innerWidth > 1040));
-  const [inspectorOpen, setInspectorOpen] = useState(() => storedBoolean("deepseek-flow:right-open", window.innerWidth > 1040));
+  const [wideDocs, setWideDocs] = useState(() => storedBoolean("deepseek-flow:left-open", window.innerWidth > 1040));
+  const [wideInspector, setWideInspector] = useState(() => storedBoolean("deepseek-flow:right-open", window.innerWidth > 1040));
   const [documentWidth, setDocumentWidth] = useState(() => storedNumber("deepseek-flow:left-width", LEFT_PANEL_DEFAULT));
   const [inspectorWidth, setInspectorWidth] = useState(() => storedNumber("deepseek-flow:right-width", RIGHT_PANEL_DEFAULT));
   const [studioWidth, setStudioWidth] = useState(() => Math.max(640, Number(window.innerWidth) || 1200));
+  // Use the actual tab width, which can be much smaller than the browser.
+  // Narrow layouts must not overwrite the user's desktop panel preferences.
+  const [compactDocs, setCompactDocs] = useState(false);
+  const [compactInspector, setCompactInspector] = useState(false);
+  const [documentsOpen, setDocumentsOpen] = studioWidth < 980
+    ? [compactDocs, setCompactDocs] : [wideDocs, setWideDocs];
+  const [inspectorOpen, setInspectorOpen] = studioWidth < 900
+    ? [compactInspector, setCompactInspector] : [wideInspector, setWideInspector];
   const [message, setMessage] = useState(t.ready);
   const [dirty, setDirty] = useState(false);
   const [flowInstance, setFlowInstance] = useState(null);
-  const [runState, setRunState] = useState(null);
+  const [historyBase, setHistoryBase] = useState(null);
+  const [liveState, setLiveState] = useState(null);
+  const refreshRef = React.useRef(null);
+  const scoresRef = React.useRef(null);
   // 常驻 skill：undefined=加载中/未知；null=尚未首次选择；true/false=已持久化选择。
   const [resident, setResident] = useState(undefined);
   const [residentBusy, setResidentBusy] = useState(false);
@@ -187,7 +292,7 @@ function Studio({ connection, sessionId, language }) {
   const agentFinalizeButtonRef = React.useRef(null);
   const pendingAgentFinalizeRef = React.useRef(null);
   const agentFinalizeBusyRef = React.useRef(false);
-  const optimizationRequestRef = React.useRef(0);
+  const pendingReviews = React.useRef(new Map());
   const activeAssistRef = React.useRef(null);
   const currentIdRef = React.useRef(null);
   const dirtyRef = React.useRef(false);
@@ -296,7 +401,7 @@ function Studio({ connection, sessionId, language }) {
       setOpen(true);
       setWidth((value) => Math.max(PANEL_COLLAPSE_THRESHOLD, value + (isLeft ? direction : -direction) * delta));
     }
-  }, [documentsOpen, inspectorOpen]);
+  }, [documentsOpen, inspectorOpen, setDocumentsOpen, setInspectorOpen]);
 
   const beginAssistantResize = useCallback((event) => {
     if (event.button !== undefined && event.button !== 0) return;
@@ -494,29 +599,46 @@ function Studio({ connection, sessionId, language }) {
   }, [connection]);
 
   useEffect(() => {
-    if (!currentId) {
-      setRunState(null);
-      return undefined;
-    }
     let cancelled = false;
-    let timer = null;
-    let latest = null;
-    setRunState(null);
+    let polling = false;
+    let timer;
+    let previous;
+    setLiveState(null);
     const poll = async () => {
+      if (cancelled || polling || document.hidden) return;
+      polling = true;
+      window.clearTimeout(timer);
+      let delay = 1200;
       try {
-        const next = await remoteCall(connection, "dflow/runState", { sessionId, flowId: currentId });
-        latest = next && typeof next === "object" ? next : null;
-        if (!cancelled) setRunState(latest);
+        await initialLoadRef.current;
+        if (cancelled) return;
+        const next = await remoteCall(connection, "dflow/liveState", { sessionId, flowId: currentId });
+        if (cancelled) return;
+        if ((next?.activeFlowId && next.activeFlowId !== currentId && (!currentId || persistedFlowRef.current)) ||
+            next?.revision > (persistedRevisionRef.current.get(currentId) ?? 0)) {
+          await refreshRef.current?.();
+        }
+        if (cancelled) return;
+        const signature = JSON.stringify(next);
+        if (signature !== previous) {
+          previous = signature;
+          setLiveState(next);
+        }
+        if (next?.run?.status === "running") delay = 650;
       } catch {
-        // Keep the last known progress on transient RPC failures.
+        // Keep the last good projection on a transient RPC failure.
+        delay = 2500;
+      } finally {
+        polling = false;
+        if (!cancelled && !document.hidden) timer = window.setTimeout(poll, delay);
       }
-      if (cancelled) return;
-      timer = window.setTimeout(poll, latest?.status === "running" ? 1000 : 2500);
     };
     poll();
+    document.addEventListener("visibilitychange", poll);
     return () => {
       cancelled = true;
-      if (timer) window.clearTimeout(timer);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, [connection, currentId, sessionId]);
 
@@ -530,60 +652,34 @@ function Studio({ connection, sessionId, language }) {
         const history = await remoteCall(connection, "dflow/assistHistory", { sessionId });
         if (cancelled || !Array.isArray(history)) return;
         const currentFlowId = currentIdRef.current;
-        const matchesFlow = (entry) => !entry.flowId || entry.flowId === currentFlowId;
-        let latestLogic = null;
+        const seen = new Set();
         for (const entry of history) {
-          if (entry.mode === "optimize" && entry.target && !proposalStoreRef.current.has(entry.target)) {
-            if (entry.status === "done" && entry.result) {
-              proposalStoreRef.current.set(entry.target, { ...entry.result, target: entry.target });
-            } else if (entry.status === "error") {
-              proposalStoreRef.current.set(entry.target, { status: "error", target: entry.target, error: entry.error ?? "failed" });
-            } else if (entry.status === "running") {
-              // 仍在运行：继续轮询直到完成（切视图后回来不用手动刷新）
-              const target = entry.target;
-              const requestId = entry.key.split(":").pop();
-              setRunningDocs((prev) => { const next = new Map(prev); next.set(target, requestId); return next; });
-              trackPoll(requestId, (finalEntry) => {
-                if (finalEntry.status === "cancelled") {
-                  if (assistantTargetRef.current === target) setMessage(t.assistantCancelled);
-                } else if (finalEntry.status === "done" && finalEntry.result) {
-                  const proposal = { ...finalEntry.result, target: finalEntry.result.target ?? target, documentLabel: assistantDocLabel };
-                  proposalStoreRef.current.set(target, proposal);
-                  if (assistantTargetRef.current === target) {
-                    setOptimizationProposal(proposal);
-                    setAssistantDraft(proposal.suggestedContent ?? "");
-                  }
-                } else {
-                  proposalStoreRef.current.set(target, { status: "error", target, error: String(finalEntry.error ?? "failed") });
-                  if (assistantTargetRef.current === target) setMessage(t.assistantFailed + String(finalEntry.error ?? ""));
-                }
-                setRunningDocs((prev) => { const next = new Map(prev); next.delete(target); return next; });
-                activeAssistRef.current = null;
-              });
+          const flowId = entry.flowId ?? currentFlowId;
+          if (!flowId) continue;
+          const requestId = entry.key.split(":").pop();
+          if (entry.mode === "optimize" && entry.target) {
+            const key = reviewKey(flowId, entry.target);
+            // History arrives newest first. Never resurrect older proposals.
+            if (seen.has(key) || pendingReviews.current.has(key)) continue;
+            seen.add(key);
+            if (entry.status === "running") {
+              beginReview(key, requestId);
+              trackPoll(requestId, (result) => finishReview(flowId, entry.target, requestId, result));
+            } else if (entry.status === "done" && entry.result && !decided(key, requestId)) {
+              proposalStoreRef.current.set(key, { ...entry.result, target: entry.target, flowId, requestId });
             }
-          } else if (entry.mode === "logic" && entry.status === "done" && entry.result && !latestLogic && matchesFlow(entry)) {
-            // 只取最新一次同 flow 的校验结果（历史按新→旧排序）。
-            latestLogic = entry;
-          } else if (entry.mode === "logic" && entry.status === "running" && matchesFlow(entry)) {
-            // 逻辑校验仍在运行：继续轮询直到完成（切 UI 回来不用重新发起）
-            const requestId = entry.key.split(":").pop();
+          } else if (entry.mode === "logic" && entry.status === "done" && entry.result) {
+            if (validationStoreRef.current.has(flowId)) continue;
+            validationStoreRef.current.set(flowId, entry.result);
+            if (flowId === currentFlowId) {
+              setValidationResult(entry.result);
+              setFindingFilter(null);
+            }
+          } else if (entry.mode === "logic" && entry.status === "running" && flowId === currentFlowId) {
+            activeAssistRef.current = { requestId, mode: "logic", cancelled: false };
             setAssistantBusy("logic");
-            trackPoll(requestId, (finalEntry) => {
-              if (finalEntry.status === "cancelled") {
-                setMessage(t.assistantCancelled);
-              } else if (finalEntry.status === "done" && finalEntry.result) {
-                validationStoreRef.current.set(finalEntry.flowId ?? currentIdRef.current, finalEntry.result);
-            setValidationResult(finalEntry.result);
-                setFindingFilter(null);
-                setMessage(t.validationComplete);
-              } else {
-                setMessage(t.assistantFailed + String(finalEntry.error ?? ""));
-              }
-              activeAssistRef.current = null;
-              setAssistantBusy(null);
-            });
-          } else if (entry.mode === "topology-apply" && entry.status === "running") {
-            const requestId = entry.key.split(":").pop();
+            trackPoll(requestId, (result) => finishValidation(flowId, requestId, result));
+          } else if (entry.mode === "topology-apply" && entry.status === "running" && flowId === currentFlowId) {
             setTopologyApplyBusy(true);
             setMessage(t.topologyApplying);
             if (topologyPollRef.current) pollsRef.current.delete(topologyPollRef.current);
@@ -592,6 +688,7 @@ function Studio({ connection, sessionId, language }) {
               pollsRef.current.delete(topologyPollRef.current);
               topologyPollRef.current = null;
               setTopologyApplyBusy(false);
+              if (currentIdRef.current !== flowId) return;
               if (finalEntry.status === "done" && finalEntry.result?.flow) {
                 showFlow(finalEntry.result.flow, { resetDocument: false });
                 setDirty(false);
@@ -601,20 +698,11 @@ function Studio({ connection, sessionId, language }) {
               }
             });
             pollsRef.current.add(topologyPollRef.current);
-          } else if (entry.mode === "topology-apply" && entry.status === "done" && entry.result?.flow) {
-            const knownRevision = persistedRevisionRef.current.get(entry.result.flow.id) ?? 0;
-            if (Number(entry.result.flow.revision) > knownRevision) {
-              showFlow(entry.result.flow, { resetDocument: false });
-              setDirty(false);
-            }
           }
         }
-        if (latestLogic) {
-          validationStoreRef.current.set(latestLogic.flowId ?? currentFlowId, latestLogic.result);
-          setValidationResult(latestLogic.result);
-          setFindingFilter(null);
-        }
-        const proposal = proposalStoreRef.current.get(assistantTargetRef.current);
+        // Completed topology changes were loaded from the current document
+        // store. An old review result must never change the active workflow.
+        const proposal = proposalStoreRef.current.get(reviewKey(currentFlowId, assistantTargetRef.current));
         if (proposal && typeof proposal.suggestedContent === "string") {
           setOptimizationProposal(proposal);
           setAssistantDraft(proposal.suggestedContent);
@@ -652,8 +740,8 @@ function Studio({ connection, sessionId, language }) {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [assistMenuOpen]);
 
-  useEffect(() => keepLayout("deepseek-flow:left-open", documentsOpen), [documentsOpen]);
-  useEffect(() => keepLayout("deepseek-flow:right-open", inspectorOpen), [inspectorOpen]);
+  useEffect(() => keepLayout("deepseek-flow:left-open", wideDocs), [wideDocs]);
+  useEffect(() => keepLayout("deepseek-flow:right-open", wideInspector), [wideInspector]);
   useEffect(() => keepLayout("deepseek-flow:left-width", Math.round(documentWidth)), [documentWidth]);
   useEffect(() => keepLayout("deepseek-flow:right-width", Math.round(inspectorWidth)), [inspectorWidth]);
   useEffect(() => keepLayout("deepseek-flow:assistant-open", assistantOpen), [assistantOpen]);
@@ -706,11 +794,11 @@ function Studio({ connection, sessionId, language }) {
     fitTimerRef.current = setTimeout(() => {
       fitTimerRef.current = null;
       flowInstance.fitView({ padding: 0.18, minZoom: GRAPH_MIN_ZOOM, maxZoom: 1.15, duration: 320 });
-    }, 600);
+    }, 150);
     return () => {
       if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
     };
-  }, [currentId, flowInstance]);
+  }, [currentId, flowInstance, studioWidth, documentsOpen, inspectorOpen]);
 
   // 拓扑派生值全部 memo 化：这些计算要做多次 JSON 序列化，
   // 若在每次渲染（包括拖拽、消息更新）都重算，大图会明显掉帧。
@@ -735,6 +823,9 @@ function Studio({ connection, sessionId, language }) {
     : null, [currentDraftFlow, persistedTopologySignature]);
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selected) ?? null, [nodes, selected]);
   const selectedFlowEdge = useMemo(() => edges.find((edge) => edge.id === selectedEdge) ?? null, [edges, selectedEdge]);
+  const snapshot = liveState?.flowId === currentId && liveState?.revision === currentFlow?.revision ? liveState : null;
+  const runState = snapshot?.run;
+  const scores = snapshot?.rsi;
   const liveRun = useMemo(() => {
     if (!runState || typeof runState !== "object" || !runState.runId) return null;
     const steps = Array.isArray(runState.steps)
@@ -747,6 +838,8 @@ function Studio({ connection, sessionId, language }) {
     ? (liveRun.currentStepLabel ?? String(nodes.find((node) => node.id === liveRun.currentStepId)?.data?.label ?? liveRun.currentStepId))
     : null;
 
+  const liveNote = liveRun?.note ?? liveRun?.steps[liveRun.currentStepId]?.note ?? "";
+  const progress = liveProgress(currentFlow?.nodes, liveRun, t.liveRunStepStatus);
   const selectFlow = async (id) => {
     if (id === currentId) return;
     // 有未应用的拓扑草稿时切换会丢草稿，必须先让用户显式选择「丢弃并切换」，
@@ -911,14 +1004,15 @@ function Studio({ connection, sessionId, language }) {
     // 后台同步走「轻量 revision 轮询」：dflow/revisions 只回 id/revision，
     // 元数据没变就不拉全量文档；页签隐藏时完全静默，回到可见立即补一次。
     const refreshPersistedFlow = async () => {
-      if (refreshing || document.hidden || topologyApplyBusy || documentTimerRef.current) return;
+      if (refreshing || document.hidden || topologyApplyBusy || pendingDocumentSnapshotRef.current) return;
       refreshing = true;
+      const previousId = currentIdRef.current;
       try {
         const [meta, history] = await Promise.all([
           remoteCall(connection, "dflow/revisions", { sessionId }),
           remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null)
         ]);
-        if (cancelled) return;
+        if (cancelled || previousId !== currentIdRef.current || pendingDocumentSnapshotRef.current) return;
         const safeHistory = Array.isArray(history) ? history : null;
         if (safeHistory) setAllFlows(safeHistory);
         const activeEntry = safeHistory?.find((entry) => entry.active) ?? null;
@@ -927,13 +1021,14 @@ function Studio({ connection, sessionId, language }) {
             setMessage(t.activeFlowFollowSkipped);
           } else {
             try {
-              const activated = await remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: activeEntry.id } });
-              if (cancelled) return;
+              // The agent already activated this flow. Never write the pointer
+              // back from a poll that could have observed an older selection.
               const items = await remoteCall(connection, "dflow/list", { sessionId });
-              if (cancelled || !Array.isArray(items)) return;
+              if (cancelled || !Array.isArray(items) || currentIdRef.current !== previousId ||
+                  dirtyRef.current || pendingDocumentSnapshotRef.current) return;
               flowMetaSnapshotRef.current = flowMetaSnapshot(items);
               setFlows(items);
-              const target = activated?.flow ?? items.find((item) => item.id === activeEntry.id);
+              const target = items.find((item) => item.id === activeEntry.id);
               if (target) {
                 showFlow(target, { resetDocument: true });
                 setDirty(false);
@@ -949,31 +1044,37 @@ function Studio({ connection, sessionId, language }) {
         const nextSnapshot = flowMetaSnapshot(meta);
         if (nextSnapshot === flowMetaSnapshotRef.current) return;
         const items = await remoteCall(connection, "dflow/list", { sessionId });
-        if (cancelled || !Array.isArray(items)) return;
-        flowMetaSnapshotRef.current = flowMetaSnapshot(items);
-        setFlows(items);
+        if (cancelled || !Array.isArray(items) || previousId !== currentIdRef.current || pendingDocumentSnapshotRef.current) return;
         const flowId = currentIdRef.current;
         const baseFlow = persistedFlowRef.current;
-        if (!flowId || !baseFlow) return;
         const remoteFlow = items.find((item) => item.id === flowId);
-        if (!remoteFlow) return;
         const knownRevision = persistedRevisionRef.current.get(flowId) ?? 0;
-        if ((Number(remoteFlow.revision) || 0) <= knownRevision) return;
+        if (remoteFlow && Number(remoteFlow.revision) < knownRevision) return;
+        flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+        if (!flowId || !baseFlow || !remoteFlow || (Number(remoteFlow.revision) || 0) === knownRevision) {
+          setFlows(items);
+          return;
+        }
         const draftFlow = serializeFlow(baseFlow, nodesRef.current, edgesRef.current);
         const decision = topologySyncDecision(baseFlow, draftFlow, remoteFlow);
         if (decision === "conflict") {
           setMessage(t.topologySessionConflict);
           return;
         }
-        if (decision === "documents-only") {
+        setFlows(items);
+        if (decision === "documents-only" && (dirtyRef.current || topologyDirty)) {
+          nodesRef.current = refreshCanvasDocuments(nodesRef.current, remoteFlow);
+          setNodes(nodesRef.current);
           persistedFlowRef.current = remoteFlow;
           persistedRevisionRef.current.set(flowId, Number(remoteFlow.revision) || 0);
           setPersistedTopologySignature(topologySignature(remoteFlow));
+          if (remoteFlow.revisionSource === "rsi") setMessage(`${t.rsiApplied} r${remoteFlow.revision}`);
           return;
         }
         showFlow(remoteFlow, { resetDocument: false });
         setDirty(false);
-        setMessage(decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
+        setMessage(remoteFlow.revisionSource === "rsi" ? `${t.rsiApplied} r${remoteFlow.revision}`
+          : decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
       } catch {
         // Background synchronization is opportunistic; normal load/apply paths
         // keep their explicit error handling.
@@ -984,16 +1085,18 @@ function Studio({ connection, sessionId, language }) {
     const onVisibility = () => {
       if (document.visibilityState === "visible") refreshPersistedFlow();
     };
-    const timer = window.setInterval(refreshPersistedFlow, 5000);
+    refreshRef.current = refreshPersistedFlow;
+    const timer = window.setInterval(refreshPersistedFlow, 15000);
     window.addEventListener("focus", refreshPersistedFlow);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      refreshRef.current = null;
       window.removeEventListener("focus", refreshPersistedFlow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [connection, flowMetaSnapshot, sessionId, showFlow, t.activeFlowFollowed, t.activeFlowFollowSkipped, t.topologyAlreadyPersisted, t.topologySessionConflict, t.topologySessionSynced, topologyApplyBusy, topologyDirty]);
+  }, [connection, flowMetaSnapshot, sessionId, setNodes, showFlow, t.rsiApplied, t.activeFlowFollowed, t.activeFlowFollowSkipped, t.topologyAlreadyPersisted, t.topologySessionConflict, t.topologySessionSynced, topologyApplyBusy, topologyDirty]);
 
   const selectedConditionInputs = selectedNode?.data?.kind === "condition"
     ? edges
@@ -1013,11 +1116,13 @@ function Studio({ connection, sessionId, language }) {
   const persistDocumentSnapshot = useCallback(async (flowSnapshot, nodeSnapshot, edgeSnapshot) => {
     if (!flowSnapshot?.id) return null;
     let editorFlow;
+    const pending = pendingDocumentSnapshotRef.current;
     const operation = documentWriteChainRef.current.catch(() => {}).then(async () => {
       const persisted = persistedFlowRef.current;
       if (!persisted || persisted.id !== flowSnapshot.id) return null;
       editorFlow = serializeFlow(flowSnapshot, nodeSnapshot, edgeSnapshot);
       const documentOnly = mergeDocumentEdits(persisted, editorFlow, nodeSnapshot);
+      if (!persisted.documentBase && !documentsChanged(persisted, documentOnly)) return persisted;
       const persistedRevision = persistedRevisionRef.current.get(documentOnly.id);
       const payload = Number.isInteger(persistedRevision)
         ? { ...documentOnly, revision: persistedRevision }
@@ -1027,10 +1132,15 @@ function Studio({ connection, sessionId, language }) {
     documentWriteChainRef.current = operation.then(() => undefined, () => undefined);
     const saved = await operation;
     if (!saved) return null;
+    if (currentIdRef.current !== saved.id) return saved;
     persistedFlowRef.current = saved;
     persistedRevisionRef.current.set(saved.id, Number(saved.revision) || 0);
     setPersistedTopologySignature(topologySignature(saved));
-    setFlows((items) => items.map((item) => item.id === saved.id ? { ...item, ...saved } : item));
+    // A slow write may finish while a second edit is in the debounce window.
+    // Advance the base token without replacing the text still being typed.
+    if (pending !== pendingDocumentSnapshotRef.current) return saved;
+    pendingDocumentSnapshotRef.current = null;
+    setFlows((items) => items.map((item) => item.id === saved.id ? saved : item));
     setDirty(topologySignature(editorFlow) !== topologySignature(saved));
     return saved;
   }, [connection, sessionId]);
@@ -1069,9 +1179,13 @@ function Studio({ connection, sessionId, language }) {
 
   const restoreGraph = useCallback((snapshot) => {
     markCanvasTopologyEdit();
-    setNodes(snapshot.nodes);
+    const latest = pendingDocumentSnapshotRef.current;
+    const documents = latest
+      ? mergeDocumentEdits(persistedFlowRef.current, latest.flowSnapshot, latest.nodeSnapshot)
+      : persistedFlowRef.current;
+    nodesRef.current = refreshCanvasDocuments(snapshot.nodes, documents);
+    setNodes(nodesRef.current);
     setEdges(snapshot.edges);
-    nodesRef.current = snapshot.nodes;
     edgesRef.current = snapshot.edges;
     if (selected && !snapshot.nodes.some((node) => node.id === selected)) {
       setSelected(null);
@@ -1217,15 +1331,16 @@ function Studio({ connection, sessionId, language }) {
     // 不再随机出现在左上角、需要用户到处找。
     const center = flowInstance?.screenCenter?.() ?? { x: 160, y: 120 };
     const cascade = nodes.length % 4;
+    const label = text("en").nodeKind[kind] ?? kind;
     const node = {
       id,
       type: "flow",
       position: { x: center.x + cascade * 26, y: center.y + cascade * 26 },
       data: {
         kind,
-        label: t.nodeKind[kind] ?? kind,
+        label,
         ...(kind === "condition" ? { gateType: normalizeGateType(gateType) } : {}),
-        ...(kind === "agent" || kind === "mapAgent" ? { prompt: "{{input}}" } : {})
+        ...(kind === "agent" || kind === "mapAgent" ? { prompt: stepPrompt(label, kind) } : { instructions: stepPrompt(label, kind) })
       }
     };
     const nextNodes = [...nodesRef.current, node];
@@ -1234,6 +1349,7 @@ function Studio({ connection, sessionId, language }) {
     setSelected(id);
     setSelectedEdge(null);
     setActiveDoc(id);
+    openEditor();
     ++documentRevisionRef.current;
     setDirty(true);
   };
@@ -1392,10 +1508,12 @@ function Studio({ connection, sessionId, language }) {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
-      const flow = JSON.parse(await file.text());
-      if (!flow.id || !Array.isArray(flow.nodes)) throw new Error("missing id/nodes");
+      const incoming = portableFlow(JSON.parse(await file.text()));
+      const existing = flows.find((candidate) => candidate.id === incoming.id) ?? null;
+      const flow = { ...existing, ...incoming };
+      const importedNodes = flowToCanvasNodes(flow);
+      const importedEdges = flowToCanvasEdges(flow.edges, t);
       markCanvasTopologyEdit();
-      const existing = flows.find((candidate) => candidate.id === flow.id) ?? null;
       currentIdRef.current = flow.id;
       setCurrentId(flow.id);
       setFlows((fs) => [flow, ...fs.filter((f) => f.id !== flow.id)]);
@@ -1409,17 +1527,16 @@ function Studio({ connection, sessionId, language }) {
         inputs: [],
         outputs: []
       }));
-      setNodes(flowToCanvasNodes(flow, loadPositionOverrides(flow.id)));
-      setEdges(flowToCanvasEdges(flow.edges, t));
+      setNodes(importedNodes);
+      setEdges(importedEdges);
       setSelected(null);
+      setSelectedEdge(null);
       setActiveDoc("workflow");
       setDirty(true);
       setTopologyApplyConfirm(false);
       setMessage(t.importOk + flow.name);
-      // 导入即选中：更新历史列表与激活指针（新导入的 flow 可能尚不在 allFlows 里）。
-      const history = await remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null);
-      if (Array.isArray(history)) setAllFlows(history);
-      remoteCall(connection, "dflow/activate", { request: { sessionId, flowId: flow.id } }).catch(() => {});
+      // Import opens a draft. Publishing it is a separate, reviewed change.
+      // Never activate a same-ID workflow in another Session just by opening a file.
     } catch (error) {
       setMessage(t.invalidJson + String(error));
     }
@@ -1428,7 +1545,7 @@ function Studio({ connection, sessionId, language }) {
 
   const exportJson = () => {
     if (currentId === null || currentFlow === null) return;
-    const flow = serializeFlow(currentFlow, nodes, edges);
+    const flow = portableFlow(serializeFlow(currentFlow, nodes, edges));
     download(JSON.stringify(flow, null, 2), `${flow.id}.json`, "application/json");
     setMessage(t.exportOk);
   };
@@ -1467,6 +1584,7 @@ function Studio({ connection, sessionId, language }) {
   const assistantDocLabel = assistantTarget === "workflow"
     ? (currentFlow?.workflowDoc ?? "WORKFLOW.md")
     : (currentFlow?.docs?.[assistantTarget] ?? `${assistantTarget}/STEP.md`);
+  const selectedReview = reviewKey(currentId, assistantTarget);
   const assistantTargetRef = React.useRef(assistantTarget);
   useEffect(() => {
     assistantTargetRef.current = assistantTarget;
@@ -1528,7 +1646,7 @@ function Studio({ connection, sessionId, language }) {
 
   useEffect(() => {
     // 需求 6：切换文档时恢复该文档自己的方案槽（不存在则清空显示）。
-    const proposal = proposalStoreRef.current.get(assistantTarget);
+    const proposal = proposalStoreRef.current.get(selectedReview);
     if (proposal && typeof proposal.suggestedContent === "string") {
       setOptimizationProposal(proposal);
       setAssistantDraft(proposal.suggestedContent);
@@ -1536,7 +1654,7 @@ function Studio({ connection, sessionId, language }) {
       setOptimizationProposal(null);
       setAssistantDraft("");
     }
-  }, [currentId, assistantTarget]);
+  }, [selectedReview]);
 
   const contentForDocument = (target) => {
     if (target === "workflow") return String(currentFlow?.workflowContent ?? "");
@@ -1599,9 +1717,11 @@ function Studio({ connection, sessionId, language }) {
       const latestItems = await remoteCall(connection, "dflow/list", { sessionId });
       const latestFlow = (Array.isArray(latestItems) ? latestItems : []).find((item) => item.id === currentFlow.id);
       const localBase = persistedFlowRef.current;
+      let editBase = currentFlow;
       if (latestFlow && localBase && (Number(latestFlow.revision) || 0) > (persistedRevisionRef.current.get(currentFlow.id) ?? 0)) {
         const liveDraft = serializeFlow(localBase, nodesRef.current, edgesRef.current);
         const decision = topologySyncDecision(localBase, liveDraft, latestFlow);
+        if (pendingDocumentSnapshotRef.current) throw new Error(t.documentSessionConflict);
         if (decision === "conflict") throw new Error(t.topologySessionConflict);
         setFlows(latestItems);
         if (decision === "already-persisted" || decision === "remote-advanced-clean") {
@@ -1611,6 +1731,9 @@ function Studio({ connection, sessionId, language }) {
           setMessage(decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
           return;
         }
+        editBase = latestFlow;
+        nodesRef.current = refreshCanvasDocuments(nodesRef.current, latestFlow);
+        setNodes(nodesRef.current);
         persistedFlowRef.current = latestFlow;
         persistedRevisionRef.current.set(latestFlow.id, Number(latestFlow.revision) || 0);
         setPersistedTopologySignature(topologySignature(latestFlow));
@@ -1620,11 +1743,11 @@ function Studio({ connection, sessionId, language }) {
       // Commit only existing Markdown first. Its payload is merged onto the
       // persisted graph, so this cannot smuggle the topology draft past review.
       if (persistedFlowRef.current) {
-        await persistDocumentSnapshot(currentFlow, nodes, edges);
+        await persistDocumentSnapshot(editBase, nodesRef.current, edgesRef.current);
       } else {
         await documentWriteChainRef.current.catch(() => {});
       }
-      const draftFlow = serializeFlow(currentFlow, nodesRef.current, edgesRef.current);
+      const draftFlow = serializeFlow(editBase, nodesRef.current, edgesRef.current);
       const submittedSignature = topologySignature(draftFlow);
       const baseFlow = persistedFlowRef.current ?? {
         ...draftFlow,
@@ -1709,20 +1832,7 @@ function Studio({ connection, sessionId, language }) {
         request: { sessionId, requestId, flow, mode: "logic", ...(assistModel ? { model: assistModel, ...(assistProvider ? { provider: assistProvider } : {}) } : {}), ...(assistEffort ? { reasoningEffort: assistEffort } : {}) }
       });
       if (!accepted?.accepted) throw new Error("assist not accepted");
-      trackPoll(requestId, (entry) => {
-        if (entry.status === "cancelled") {
-          setMessage(t.assistantCancelled);
-        } else if (entry.status === "done" && entry.result) {
-          validationStoreRef.current.set(flowId, entry.result);
-          setValidationResult(entry.result);
-          setFindingFilter(null);
-          setMessage(t.validationComplete);
-        } else {
-          setMessage(t.assistantFailed + String(entry.error ?? ""));
-        }
-        activeAssistRef.current = null;
-        setAssistantBusy(null);
-      });
+      trackPoll(requestId, (result) => finishValidation(flowId, requestId, result));
     } catch (error) {
       if (activeAssistRef.current?.requestId === requestId) {
         activeAssistRef.current = null;
@@ -1732,58 +1842,80 @@ function Studio({ connection, sessionId, language }) {
     }
   };
 
+  function finishValidation(flowId, requestId, entry) {
+    const visible = flowId === currentIdRef.current;
+    if (entry.status === "done" && entry.result) {
+      validationStoreRef.current.set(flowId, entry.result);
+      if (visible) {
+        setValidationResult(entry.result);
+        setFindingFilter(null);
+        setMessage(t.validationComplete);
+      }
+    } else if (visible) {
+      setMessage(entry.status === "cancelled" ? t.assistantCancelled : t.assistantFailed + String(entry.error ?? ""));
+    }
+    if (activeAssistRef.current?.requestId === requestId) {
+      activeAssistRef.current = null;
+      setAssistantBusy(null);
+    }
+  }
+
+  function decided(key, requestId) {
+    try {
+      return window.localStorage.getItem(`deepseek-flow:decision:${sessionId}:${key}`) === requestId;
+    } catch {
+      return false;
+    }
+  }
+
+  function beginReview(key, requestId) {
+    pendingReviews.current.set(key, requestId);
+    setRunningDocs(new Map(pendingReviews.current));
+  }
+
+  function finishReview(flowId, target, requestId, entry) {
+    const key = reviewKey(flowId, target);
+    if (pendingReviews.current.get(key) !== requestId) return;
+    pendingReviews.current.delete(key);
+    setRunningDocs(new Map(pendingReviews.current));
+    const visible = currentIdRef.current === flowId && assistantTargetRef.current === target;
+    if (entry.status === "done" && entry.result) {
+      const proposal = { ...entry.result, target, flowId, requestId };
+      proposalStoreRef.current.set(key, proposal);
+      if (visible) {
+        setOptimizationProposal(proposal);
+        setAssistantDraft(proposal.suggestedContent);
+      }
+    } else if (visible) {
+      setMessage(entry.status === "cancelled" ? t.assistantCancelled : t.assistantFailed + String(entry.error ?? ""));
+    }
+  }
+
   const runDocumentOptimization = async () => {
     if (!currentFlow) return;
-    const requestId = ++optimizationRequestRef.current;
-    const agentRequestId = newRequestId();
+    const requestId = newRequestId();
     const target = assistantTarget;
-    const documentLabel = assistantDocLabel;
     const flow = serializeFlow(currentFlow, nodes, edges);
     const flowId = flow.id;
-    activeAssistRef.current = { requestId: agentRequestId, mode: "optimize", cancelled: false };
+    beginReview(selectedReview, requestId);
     setAssistantOpen(true);
-    setRunningDocs((prev) => { const next = new Map(prev); next.set(target, agentRequestId); return next; });
-    setAssistantDraft("");
     try {
       const accepted = await remoteCall(connection, "dflow/assist", {
-        request: { sessionId, requestId: agentRequestId, flow, mode: "optimize", target, instruction: assistantInstruction, ...(assistModel ? { model: assistModel, ...(assistProvider ? { provider: assistProvider } : {}) } : {}), ...(assistEffort ? { reasoningEffort: assistEffort } : {}) }
+        request: { sessionId, requestId, flow, mode: "optimize", target, instruction: assistantInstruction, ...(assistModel ? { model: assistModel, ...(assistProvider ? { provider: assistProvider } : {}) } : {}), ...(assistEffort ? { reasoningEffort: assistEffort } : {}) }
       });
       if (!accepted?.accepted) throw new Error("assist not accepted");
-      trackPoll(agentRequestId, (entry) => {
-        if (entry.status === "cancelled") {
-          if (assistantTargetRef.current === target) setMessage(t.assistantCancelled);
-        } else if (entry.status === "done" && entry.result) {
-          // 需求 6：按文档 id 存入独立方案槽；当前选中文档才立即显示，否则切回时再显示。
-          const proposal = { ...entry.result, target: entry.result.target ?? target, documentLabel };
-          proposalStoreRef.current.set(target, proposal);
-          if (assistantTargetRef.current === target) {
-            setOptimizationProposal(proposal);
-            setAssistantDraft(proposal.suggestedContent ?? "");
-          }
-        } else {
-          proposalStoreRef.current.set(target, { status: "error", target, documentLabel, error: String(entry.error ?? "failed") });
-          if (assistantTargetRef.current === target) setMessage(t.assistantFailed + String(entry.error ?? ""));
-        }
-        setRunningDocs((prev) => { const next = new Map(prev); next.delete(target); return next; });
-        activeAssistRef.current = null;
-      });
+      trackPoll(requestId, (entry) => finishReview(flowId, target, requestId, entry));
     } catch (error) {
-      if (activeAssistRef.current?.requestId === agentRequestId) {
-        activeAssistRef.current = null;
-        setAssistantBusy(null);
-        setMessage(t.assistantFailed + String(error));
-      }
+      finishReview(flowId, target, requestId, { status: "error", error });
     }
   };
 
   const cancelOptimizeFor = async (target) => {
-    const requestId = runningDocs.get(target);
+    const flowId = currentId;
+    const requestId = runningDocs.get(reviewKey(flowId, target));
     if (!requestId) return;
-    await remoteCall(connection, "dflow/assistCancel", {
-      request: { sessionId, requestId }
-    }).catch(() => {});
-    setRunningDocs((prev) => { const next = new Map(prev); next.delete(target); return next; });
-    setMessage(t.assistantCancelled);
+    await remoteCall(connection, "dflow/assistCancel", { request: { sessionId, requestId } }).catch(() => {});
+    finishReview(flowId, target, requestId, { status: "cancelled" });
   };
 
   const cancelAssistant = async () => {
@@ -1801,17 +1933,21 @@ function Studio({ connection, sessionId, language }) {
     }
   };
 
-  const discardOptimization = () => {
-    ++optimizationRequestRef.current;
-    if (optimizationProposal?.target) proposalStoreRef.current.delete(optimizationProposal.target);
+  const closeProposal = () => {
+    if (optimizationProposal?.requestId) keepLayout(`deepseek-flow:decision:${sessionId}:${selectedReview}`, optimizationProposal.requestId);
+    proposalStoreRef.current.delete(selectedReview);
     setOptimizationProposal(null);
     setAssistantDraft("");
+  };
+
+  const discardOptimization = () => {
+    closeProposal();
     setMessage(t.discardedSuggestion);
   };
 
   const acceptOptimization = () => {
     const target = optimizationProposal?.target;
-    if (!target || !assistantDraft || !currentFlow) return;
+    if (!target || !assistantDraft || !currentFlow || optimizationProposal.flowId !== currentId || target !== assistantTarget) return;
     if (contentForDocument(target) !== String(optimizationProposal.originalContent ?? "")) {
       setMessage(t.staleSuggestion);
       return;
@@ -1827,14 +1963,12 @@ function Studio({ connection, sessionId, language }) {
       setDirty(true);
       scheduleDocumentSave(currentFlow, nextNodes, edges);
     }
-    ++optimizationRequestRef.current;
-    proposalStoreRef.current.delete(target);
-    setOptimizationProposal(null);
-    setAssistantDraft("");
+    closeProposal();
     setMessage(t.acceptedSuggestion);
   };
 
   const focusFinding = (finding) => {
+    openEditor();
     const documentId = finding.documentId ?? finding.nodeId ?? "workflow";
     if (documentId === "workflow") setActiveDoc("workflow");
     else if (nodes.some((node) => node.id === documentId)) setActiveDoc(documentId);
@@ -1850,6 +1984,7 @@ function Studio({ connection, sessionId, language }) {
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (event.target?.closest?.("dialog")) return;
       const tag = event.target?.tagName?.toLowerCase();
       const editingText = tag === "input" || tag === "textarea" || tag === "select" || event.target?.isContentEditable;
       const command = event.metaKey || event.ctrlKey;
@@ -1915,7 +2050,10 @@ function Studio({ connection, sessionId, language }) {
       ? "__shared__"
       : (entry.ownerSessionId === sessionId ? "__current__" : entry.ownerSessionId);
     const order = [];
-    for (const entry of allFlows) {
+    const catalog = currentFlow && !allFlows.some((entry) => entry.id === currentId)
+      ? [{ id: currentId, ownerSessionId: sessionId, name: currentFlow.name ?? currentId }, ...allFlows]
+      : allFlows;
+    for (const entry of catalog) {
       const key = keyOf(entry);
       if (!groups.has(key)) {
         groups.set(key, []);
@@ -1928,7 +2066,7 @@ function Studio({ connection, sessionId, language }) {
       return rank(a) - rank(b);
     });
     return order.map((key) => ({ key, entries: groups.get(key) }));
-  }, [allFlows, sessionId]);
+  }, [allFlows, sessionId, currentId, currentFlow]);
 
   const applyResidentChoice = async (enabled) => {
     if (residentBusy) return;
@@ -1946,9 +2084,50 @@ function Studio({ connection, sessionId, language }) {
     }
   };
 
+  const openEditor = () => {
+    if (studioWidth < 900) {
+      setCompactDocs(false);
+      setCompactInspector(true);
+    }
+  };
+
   const toolbar = React.createElement("div", { className: "df-toolbar" },
-    React.createElement("label", null, t.flow,
+    React.createElement("details", {
+      className: "df-file-menu",
+      onBlur: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      },
+      onKeyDown: (event) => {
+        if (event.key !== "Escape") return;
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+        event.stopPropagation();
+      }
+    },
+      React.createElement("summary", { className: "df-btn", "data-df-action": "file-menu" }, t.fileMenu),
+      React.createElement("div", {
+        className: "df-file-actions",
+        onClick: (event) => {
+          if (event.target.closest("button")) event.currentTarget.parentElement.open = false;
+        }
+      },
+        React.createElement("button", { className: "df-btn is-ghost", "data-df-action": "import-json", onClick: () => fileRef.current?.click() }, t.importLabel),
+        React.createElement("input", { ref: fileRef, type: "file", accept: ".json,application/json", className: "df-import-hidden", onChange: onImportFile }),
+        React.createElement("button", { className: "df-btn is-ghost", "data-df-action": "export-json", onClick: exportJson, disabled: currentId === null }, t.exportLabel),
+        React.createElement("button", {
+          className: "df-btn is-ghost",
+          "data-df-action": "delete-flow",
+          title: t.deleteFlowLabel,
+          "aria-label": t.deleteFlowLabel,
+          style: { color: "var(--df-err)" },
+          disabled: !persistedFlowRef.current || topologyApplyBusy,
+          onClick: () => setDeleteFlowConfirm(true)
+        }, t.deleteFlowLabel)
+      )
+    ),
+    React.createElement("label", null,
       React.createElement("select", {
+        "aria-label": t.flow,
         value: currentId ?? "",
         onChange: (e) => selectFlow(e.target.value),
         "data-df-role": "flow-switcher",
@@ -1981,6 +2160,7 @@ function Studio({ connection, sessionId, language }) {
       type: "button",
       role: "switch",
       "aria-checked": resident === true,
+      "aria-label": t.residentToggleLabel,
       "data-df-action": "resident-toggle",
       className: `df-btn df-resident-toggle${resident === true ? " is-on" : ""}`,
       title: t.residentToggleTitle,
@@ -1992,29 +2172,34 @@ function Studio({ connection, sessionId, language }) {
     },
       React.createElement("span", { className: "df-resident-toggle__dot", "aria-hidden": "true" }),
       React.createElement("span", null,
-        `${t.residentToggleLabel} · ${resident === true ? t.residentOn : resident === false ? t.residentOff : t.residentUndecided}`)
+        studioWidth < 900 ? t.residentShort : `${t.residentToggleLabel} · ${resident === true ? t.residentOn : resident === false ? t.residentOff : t.residentUndecided}`)
     ),
-    React.createElement("button", { className: "df-btn is-ghost", onClick: () => fileRef.current?.click() }, t.importLabel),
-    React.createElement("input", { ref: fileRef, type: "file", accept: ".json,application/json", className: "df-import-hidden", onChange: onImportFile }),
-    React.createElement("button", { className: "df-btn is-ghost", onClick: exportJson, disabled: currentId === null }, t.exportLabel),
-    React.createElement("button", {
-      className: "df-btn is-ghost",
-      "data-df-action": "delete-flow",
-      title: t.deleteFlowLabel,
-      "aria-label": t.deleteFlowLabel,
-      style: { color: "var(--df-err)" },
-      disabled: currentId === null || topologyApplyBusy,
-      onClick: () => setDeleteFlowConfirm(true)
-    }, t.deleteFlowLabel),
-    React.createElement("button", { className: "df-btn", onClick: save, disabled: currentId === null || !dirty }, t.save),
+    studioWidth < 980 && React.createElement("button", {
+      className: "df-btn", "aria-pressed": documentsOpen, onClick: () => {
+        if (studioWidth < 900) setCompactInspector(false);
+        setDocumentsOpen((value) => !value);
+      }
+    }, t.documentsShort),
+    studioWidth < 900 && React.createElement("button", {
+      className: "df-btn", "aria-pressed": inspectorOpen, onClick: () => {
+        setCompactDocs(false);
+        setInspectorOpen((value) => !value);
+      }
+    }, t.editorPanel),
+    React.createElement("span", { className: "df-toolbar__spacer" }),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.undo} · Ctrl/Cmd+Z`, "aria-label": t.undo, onClick: undoGraph }, "↶"),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.redo} · Ctrl/Cmd+Shift+Z`, "aria-label": t.redo, onClick: redoGraph }, "↷"),
     React.createElement("button", { className: "df-btn is-ghost", title: t.tidy, onClick: tidyGraph, disabled: nodes.length === 0 }, t.tidy),
-    React.createElement("button", { className: "df-btn is-ghost", title: t.fitAll, onClick: () => fitWholeFlow(240), disabled: nodes.length === 0 }, t.fitAll),
-    React.createElement("span", { className: "df-status" }, message)
+    React.createElement("button", {
+      type: "button", className: "df-btn is-ghost", "data-df-action": "show-versions",
+      disabled: !currentFlow?.sessionId || dirty || topologyDirty || topologyApplyBusy,
+      onClick: () => setHistoryBase(currentFlow)
+    }, currentFlow ? `${t.versions} · r${currentFlow.revision ?? 0}` : t.versions),
+    React.createElement("button", { className: "df-btn is-primary", "data-df-action": "save-flow", onClick: save, disabled: currentId === null || !dirty }, t.save)
   );
 
   const chooseDocument = (id) => {
+    openEditor();
     setActiveDoc(id);
     setSelected(id === "workflow" ? null : id);
     setSelectedEdge(null);
@@ -2036,7 +2221,7 @@ function Studio({ connection, sessionId, language }) {
         React.createElement("span", { className: "df-docitem__icon" }, "MD"),
         React.createElement("span", null,
           React.createElement("span", { className: "df-docitem__label" }, currentFlow?.workflowDoc ?? "WORKFLOW.md"),
-          React.createElement("span", { className: "df-docitem__path" }, currentFlow?.docRoot ?? t.none)
+          React.createElement("span", { className: "df-docitem__path", title: currentFlow?.docRoot }, currentFlow?.skillName ? `/${currentFlow.skillName}` : t.documentFirst)
         )
       ),
       React.createElement("div", { className: "df-docgroup" }, t.stepDocs),
@@ -2060,12 +2245,11 @@ function Studio({ connection, sessionId, language }) {
     activeDoc === "workflow" && currentFlow
       ? [
           React.createElement("h3", { key: "title" }, currentFlow.workflowDoc ?? "WORKFLOW.md"),
-          React.createElement("div", { key: "badge", className: "df-node__kind", style: { color: "var(--df-brand)" } }, t.documentFirst),
-          React.createElement("div", { key: "root", className: "df-pathbox" },
-            React.createElement("span", { className: "df-pathbox__label" }, t.docRoot),
+          React.createElement("details", { key: "root", className: "df-path-details" },
+            React.createElement("summary", null, t.docRoot),
             React.createElement("span", { className: "df-pathbox__value" }, currentFlow.docRoot ?? t.none)
           ),
-          React.createElement("label", { key: "content" }, t.markdownContent,
+          React.createElement("label", { key: "content", className: "df-master-editor" }, t.markdownContent,
             React.createElement("textarea", {
               className: "df-markdown-editor",
               value: String(currentFlow.workflowContent ?? ""),
@@ -2236,7 +2420,8 @@ function Studio({ connection, sessionId, language }) {
     : findings;
   const counts = validationResult?.summary?.counts ?? { error: 0, warning: 0 };
   const optimizationStale = Boolean(optimizationProposal
-    && contentForDocument(optimizationProposal.target) !== String(optimizationProposal.originalContent ?? ""));
+    && (optimizationProposal.flowId !== currentId || optimizationProposal.target !== assistantTarget ||
+      contentForDocument(optimizationProposal.target) !== String(optimizationProposal.originalContent ?? "")));
   const findingDocumentLabel = (finding) => {
     const documentId = finding.documentId ?? finding.nodeId ?? "workflow";
     return documentId === "workflow"
@@ -2262,8 +2447,8 @@ function Studio({ connection, sessionId, language }) {
           }
         },
           assistModel || t.assistModelFollow,
-          " · ",
-          assistEffort === "off" ? t.assistEffortOff : assistEffort === "high" ? t.assistEffortHigh : assistEffort === "max" ? t.assistEffortMax : t.assistEffortFollow,
+          assistEffort && React.createElement("span", null, " · ",
+            assistEffort === "off" ? t.assistEffortOff : assistEffort === "high" ? t.assistEffortHigh : t.assistEffortMax),
           React.createElement("span", { className: "df-assist-menu-caret", "aria-hidden": true }, "▼")
         ),
         assistMenuOpen && React.createElement("div", { className: "df-assist-menu" },
@@ -2318,10 +2503,10 @@ function Studio({ connection, sessionId, language }) {
           "data-df-action": "optimize-document",
           disabled: !currentFlow,
           onClick: () => {
-            if (runningDocs.get(assistantTarget) !== undefined) { setCancelConfirm({ mode: "document" }); return; }
+            if (runningDocs.get(selectedReview) !== undefined) { setCancelConfirm({ mode: "document" }); return; }
             runDocumentOptimization();
           }
-        }, runningDocs.get(assistantTarget) !== undefined ? t.cancelDocOptimize : t.aiOptimize),
+        }, runningDocs.get(selectedReview) !== undefined ? t.cancelDocOptimize : t.aiOptimize),
         React.createElement("button", {
           className: "df-btn df-assistant__toggle",
           title: assistantOpen ? t.collapseAssistant : t.expandAssistant,
@@ -2383,7 +2568,7 @@ function Studio({ connection, sessionId, language }) {
       React.createElement("div", { className: "df-assistant__preview" },
         React.createElement("div", { className: "df-assistant__preview-head" },
           React.createElement("span", { className: "df-assistant__preview-title" }, optimizationProposal
-            ? `${t.proposalDecision} · ${optimizationProposal.documentLabel} · ${optimizationStale ? t.staleSuggestion : t.suggestionPreview}`
+            ? `${t.proposalDecision} · ${assistantDocLabel} · ${optimizationStale ? t.staleSuggestion : t.suggestionPreview}`
             : `${t.proposalDecision} · ${t.proposalPending}`),
           optimizationProposal && React.createElement("span", null,
             React.createElement("button", { className: "df-btn is-ghost", "data-df-action": "discard-optimization", onClick: discardOptimization }, t.discardSuggestion),
@@ -2625,7 +2810,7 @@ function Studio({ connection, sessionId, language }) {
     onClick: finalizeTopologyDirectly
   });
 
-  const panelBudget = Math.max(0, studioWidth - 340 - 18);
+  const panelBudget = studioWidth <= 620 ? 0 : Math.max(0, studioWidth - 340 - 18);
   let effectiveDocumentWidth = documentsOpen ? Math.min(documentWidth, studioWidth * 0.42) : 0;
   let effectiveInspectorWidth = inspectorOpen ? Math.min(inspectorWidth, studioWidth * 0.46) : 0;
   const desiredTotal = effectiveDocumentWidth + effectiveInspectorWidth;
@@ -2686,6 +2871,22 @@ function Studio({ connection, sessionId, language }) {
     }
   });
 
+  const scoreDialog = scores?.latest && React.createElement("dialog", {
+    key: currentId, ref: scoresRef, className: "df-confirm df-scores", "aria-label": t.evaluations, onKeyDown: dismissDialog
+  },
+    React.createElement("h3", null, t.evaluations),
+    React.createElement("p", null, scores.benchmark),
+    React.createElement("p", null, `${scores.loss} ≤ ${scores.target} · ${t.streak} ${scores.streak}/${scores.window}`),
+    React.createElement("ol", null, scores.recent.slice().reverse().map((item, i) =>
+      React.createElement("li", { key: i },
+        React.createElement("strong", null,
+          `r${item.revision} · ${item.source === "user_feedback" ? t.userFeedback : item.passed && item.loss <= scores.target ? t.passed : t.failedScore} · loss ${item.loss}`),
+        React.createElement("time", null, new Date(item.at).toLocaleString()),
+        React.createElement("p", null, item.feedback ?? item.note)))),
+    React.createElement("form", { method: "dialog", className: "df-confirm__actions" },
+      React.createElement("button", { className: "df-btn", type: "submit" }, t.closeScores))
+  );
+
   const liveBar = currentId && React.createElement("div", {
     className: `df-livebar${liveRun ? ` is-${liveRun.status}` : ""}`,
     "data-df-live": liveRun ? liveRun.status : "idle",
@@ -2697,9 +2898,17 @@ function Studio({ connection, sessionId, language }) {
     liveRun
       ? React.createElement("span", { className: "df-livebar__step", title: liveStepLabel ?? "" },
           `${t.liveRunStatus?.[liveRun.status] ?? liveRun.status}${liveStepLabel ? ` · ${liveStepLabel}` : ""}`)
-      : React.createElement("span", { className: "df-livebar__note" }, t.liveRunHint),
-    liveRun && React.createElement("span", { className: "df-livebar__note", title: liveRun.note ?? "" },
-      liveRun.note ?? (liveRun.status === "running" ? t.liveRunIdle : "")),
+      : React.createElement("span", { className: "df-livebar__note", title: "flow_progress(step_id, status=running)" }, t.liveRunHint),
+    liveRun && React.createElement("span", { className: "df-livebar__meter", title: progress.detail },
+      React.createElement("progress", { value: progress.resolved, max: progress.total || 1,
+        "aria-label": t.liveCount, "aria-valuetext": progress.detail }),
+      `${progress.resolved}/${progress.total}`),
+    liveRun && React.createElement("span", { className: "df-livebar__note", title: liveNote }, liveNote),
+    scores?.latest && React.createElement("button", {
+      type: "button", className: "df-livebar__btn", "data-df-action": "show-scores",
+      title: t.evaluations, "aria-haspopup": "dialog",
+      onClick: () => scoresRef.current?.showModal()
+    }, `RSI · ${scores.latest.revision !== scores.revision ? t.previousScore : scores.stable ? t.stable : scores.streak ? t.confirmScore : t.iterate}`),
     liveRun?.currentStepId && React.createElement("button", {
       type: "button",
       className: "df-livebar__btn",
@@ -2715,6 +2924,8 @@ function Studio({ connection, sessionId, language }) {
   );
 
   return React.createElement("div", { className: "df-studio", ref: studioRef, style: studioStyle },
+    toolbar,
+    React.createElement("div", { className: "df-run-strip" }, liveBar),
     documentRail,
     leftSplitter,
     React.createElement("div", { className: "df-canvas-shell", ref: canvasShellRef },
@@ -2726,8 +2937,7 @@ function Studio({ connection, sessionId, language }) {
       gatePickerDialog,
       branchPickerDialog,
       connectionWarningDialog,
-      toolbar,
-      liveBar,
+      scoreDialog,
       React.createElement("div", { className: "df-canvas-stage" },
         React.createElement(GraphCanvas, {
           nodes,
@@ -2740,11 +2950,13 @@ function Studio({ connection, sessionId, language }) {
           onNodeDragStart: rememberGraph,
           onNodeMove: moveNode,
           onNodeSelect: (id) => {
+            openEditor();
             setSelected(id);
             setSelectedEdge(null);
             setActiveDoc(id);
           },
           onEdgeSelect: (id) => {
+            openEditor();
             setSelected(null);
             setSelectedEdge(id);
             setActiveDoc("edge");
@@ -2776,7 +2988,21 @@ function Studio({ connection, sessionId, language }) {
     ),
     residentPromptDialog,
     rightSplitter,
-    inspector
+    inspector,
+    React.createElement("footer", { className: "df-footer" },
+      React.createElement("span", { className: "df-status", title: message, role: "status" }, message),
+      React.createElement("span", { className: "df-titlebar__rev" }, `DeepSeek Flow · ${CLIENT_REV}`)),
+    historyBase && React.createElement(VersionHistory, {
+      connection, sessionId, current: historyBase, t, onClose: () => setHistoryBase(null),
+      onRestore: (saved) => {
+        if (currentIdRef.current !== saved.id) return;
+        setFlows((items) => items.map((item) => item.id === saved.id ? saved : item));
+        showFlow(saved);
+        setDirty(false);
+        setMessage(t.saved);
+        refreshRef.current?.();
+      }
+    })
   );
 }
 
@@ -2789,7 +3015,6 @@ function DeepSeekFlowView({ connection, sessionId, language: initialLanguage, lo
     update();
     return locale.subscribe(update);
   }, [locale]);
-  const t = useMemo(() => text(language), [language]);
   const rootRef = React.useRef(null);
   useLayoutEffect(() => {
     const scrollBody = rootRef.current?.closest?.("[data-conversation-scroll]");
@@ -2814,21 +3039,17 @@ function DeepSeekFlowView({ connection, sessionId, language: initialLanguage, lo
     };
   }, [sessionId]);
   return React.createElement("div", { className: "deepseek-flow-root", ref: rootRef, "data-df-immersive-view": "true" },
-    React.createElement("nav", { className: "df-tabs" },
-      React.createElement("span", { className: "df-titlebar__title" }, t.studio),
-      React.createElement("span", { className: "df-titlebar__badge" }, t.editorOnly),
-      React.createElement("span", { className: "df-titlebar__note" }, t.editorOnlyNote),
-      React.createElement("span", { className: "df-titlebar__rev", title: `DeepSeekFlow client revision ${CLIENT_REV}` }, `rev ${CLIENT_REV}`)
-    ),
     React.createElement("main", { className: "df-main" },
-      React.createElement(Studio, { connection, sessionId, language })
+      React.createElement(Studio, { key: sessionId, connection, sessionId, language })
     )
   );
 }
 
 // ============ 插件入口 ============
 function apply(ctx) {
-  const language = localeLanguage(ctx.locale);
+  ctx.inject?.(["inputTriggers", "sessions", "remote", "remote.skills"], (scope) => {
+    scope.effect(() => scope.inputTriggers.registerSource(flowSkillSource(scope)), "deepseek-flow: live skills");
+  });
   ctx.effect(() => {
     const tag = document.createElement("style");
     tag.dataset.plugin = "deepseek-flow";

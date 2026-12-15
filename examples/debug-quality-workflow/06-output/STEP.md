@@ -1,3 +1,5 @@
-# 输出
+# Output
 
-汇总已完成内容、验证证据、剩余限制和使用方法。只有全部验收项通过后才输出最终交付结论。
+Routing gate: Summarize the result, usage, evidence and remaining limits.
+
+Benchmark gate: Claim completion only when every required check has passed.

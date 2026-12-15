@@ -8,10 +8,11 @@ function FlowNode({ data, selected, copy, runStatus }) {
   const kindLabel = kind === "condition"
     ? `${copy.nodeKind[kind]} · ${copy.gateType[normalizeGateType(data.gateType)]}`
     : copy.nodeKind[kind] ?? kind;
+  const preview = String(data.prompt ?? data.instructions ?? "").replace(/^# [^\n]*\n+/, "").trim();
   const children = [
     React.createElement("div", { className: "df-node__kind" }, kindLabel),
     React.createElement("div", { className: "df-node__label" }, String(data.label ?? kind)),
-    (data.prompt || data.instructions) ? React.createElement("div", { className: "df-node__prompt" }, String(data.prompt ?? data.instructions)) : null,
+    preview ? React.createElement("div", { className: "df-node__prompt" }, preview) : null,
     data.docPath ? React.createElement("div", { className: "df-node__file" }, String(data.docPath)) : null,
     runStatus
       ? React.createElement("span", { className: `df-node__run is-${runStatus}` }, String(copy.liveRunStepStatus?.[runStatus] ?? runStatus))
@@ -22,7 +23,7 @@ function FlowNode({ data, selected, copy, runStatus }) {
 
 const GRAPH_NODE_WIDTH = 208;
 const GRAPH_NODE_HEIGHT = 116;
-export const GRAPH_MIN_ZOOM = 0.5;
+export const GRAPH_MIN_ZOOM = 0.1;
 const GRAPH_MAX_ZOOM = 2.5;
 
 function runStepMap(run) {
@@ -190,15 +191,15 @@ export function GraphCanvas({
     const requestedIds = new Set((options.nodes ?? []).map((node) => typeof node === "string" ? node : node?.id).filter(Boolean));
     const visibleNodes = requestedIds.size > 0 ? nodes.filter((node) => requestedIds.has(node.id)) : nodes;
     if (visibleNodes.length === 0) return;
-    const selectedNodeIds = new Set(visibleNodes.map((node) => node.id));
+    const selectedNodes = new Map(visibleNodes.map((node) => [node.id, node]));
     const bounds = visibleNodes.map((node) => ({
       minX: node.position.x,
       minY: node.position.y,
       maxX: node.position.x + GRAPH_NODE_WIDTH,
       maxY: node.position.y + GRAPH_NODE_HEIGHT
     }));
-    edges.filter((edge) => selectedNodeIds.has(edge.source) && selectedNodeIds.has(edge.target)).forEach((edge) => {
-      const geometry = graphEdgeGeometry(edge, new Map(visibleNodes.map((node) => [node.id, node])), feedbackLane(edges, edge));
+    edges.filter((edge) => selectedNodes.has(edge.source) && selectedNodes.has(edge.target)).forEach((edge) => {
+      const geometry = graphEdgeGeometry(edge, selectedNodes, feedbackLane(edges, edge));
       if (geometry?.bounds) bounds.push(geometry.bounds);
     });
     const minX = Math.min(...bounds.map((bound) => bound.minX));
@@ -206,7 +207,7 @@ export function GraphCanvas({
     const maxX = Math.max(...bounds.map((bound) => bound.maxX));
     const maxY = Math.max(...bounds.map((bound) => bound.maxY));
     const paddingRatio = Number(options.padding ?? 0.16);
-    const padding = Math.max(36, Math.min(rect.width, rect.height) * paddingRatio);
+    const padding = clamp(Math.min(rect.width, rect.height) * paddingRatio, 18, 42);
     const minZoom = Number(options.minZoom ?? GRAPH_MIN_ZOOM);
     const maxZoom = Number(options.maxZoom ?? 1.15);
     const graphWidth = Math.max(1, maxX - minX);
@@ -407,9 +408,15 @@ export function GraphCanvas({
     const selected = selectedEdge === edge.id;
     const sourceRun = runSteps.get(edge.source)?.status ?? null;
     const targetRun = runSteps.get(edge.target)?.status ?? null;
-    const edgeRunActive = runIsActive && (sourceRun === "running" || targetRun === "running");
-    const edgeRunDone = sourceRun === "done" && targetRun === "done";
-    const edgeRunFailed = sourceRun === "failed" || targetRun === "failed";
+    // A running gate has not selected either branch yet. A feedback arrow
+    // requires a later visit to its target, not just two green endpoints.
+    const traversed = !isFeedbackEdge(edge) || (run?.history ?? []).some((event, index, history) =>
+      event.stepId === edge.target && event.status === "running" &&
+      history.slice(0, index).some((prior) => prior.stepId === edge.source && ["done", "failed"].includes(prior.status)));
+    const reached = traversed && (sourceRun === "done" || (isFeedbackEdge(edge) && sourceRun === "failed"));
+    const edgeRunActive = runIsActive && reached && targetRun === "running";
+    const edgeRunDone = reached && targetRun === "done";
+    const edgeRunFailed = reached && targetRun === "failed";
     const edgeRunClass = edgeRunActive ? " is-run-active" : edgeRunFailed ? " is-run-failed" : edgeRunDone ? " is-run-done" : "";
     const displayLabel = isFeedbackEdge(edge)
       ? `${copy.feedbackEdgeLabel} ${edge.feedback?.maxIterations ?? "?"}`
@@ -454,8 +461,12 @@ export function GraphCanvas({
     onPointerDown: beginPan
   },
     React.createElement("div", {
-      className: "df-graph__stage",
-      style: { transform: `translate(${viewport.x}px,${viewport.y}px) scale(${viewport.zoom})` }
+      className: `df-graph__stage${viewport.zoom < 0.72 ? " is-overview" : ""}`,
+      style: {
+        transform: `translate(${viewport.x}px,${viewport.y}px) scale(${viewport.zoom})`,
+        "--df-node-title": `${clamp(12 / viewport.zoom, 14, 32)}px`,
+        "--df-node-meta": `${clamp(9 / viewport.zoom, 10, 17)}px`
+      }
     },
       React.createElement("svg", { className: "df-graph__edges", width: 1, height: 1, "aria-label": "Workflow arrows" },
         React.createElement("defs", null,
@@ -479,6 +490,7 @@ export function GraphCanvas({
           className: `df-graph__node${draggingNode === node.id ? " is-dragging" : ""}${connectionDraft?.hoverTarget === node.id ? " is-connect-target" : ""}${runStatus ? ` is-run-${runStatus}` : ""}`,
           style: { left: `${node.position.x}px`, top: `${node.position.y}px` },
           "data-node-id": node.id,
+          title: String(node.data.label ?? node.id),
           "data-df-connect-target-id": node.id,
           onPointerDown: (event) => beginNodeDrag(node, event),
           onClick: (event) => {

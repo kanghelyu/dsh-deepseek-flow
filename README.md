@@ -93,12 +93,12 @@ my-workflow/
 | Tool | Purpose |
 | --- | --- |
 | `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and a built-in RSI loop. Accepts optional `language`, `rsi` (`benchmark`, `metric`, `loss`, `target`, `window`), and `skill_slug` (`dsf-*` technical name). |
-| `flow_list` / `flow_read` | Discover workflows and read the master document, step documents, revision, graph, logic contract, RSI config, and `rsiState` summary, plus DSF Skill metadata (`skillName`, `skillDisplayName`, `skillPath`). Both also return the session's `activeFlowId`, plus a one-shot `activeFlowNotice` after the user switches the active workflow in Studio — the agent should then run the switched workflow and ignore earlier instructions about other workflows; without a notice, keep the conversation seamless. |
-| `flow_use` | Activate a DSF Skill by `DSF-*` display name, `dsf-*` technical name, flow id, or slug. Imports the workflow into the current Session when needed, sets it active, and returns its documents and skill metadata so the flowchart and live step tracking follow along. When the active flow changes, the result includes `previousFlowId`, `switched: true`, and `skillSwitchNotice`; agent activations stay quiet in later `flow_list`/`flow_read` calls. |
-| `flow_put` | Import or atomically update a complete flow definition (including RSI config). A successful call is already persisted, and its `SKILL.md` is rewritten. |
+| `flow_list` / `flow_read` | Find local and shared flows plus importable `availableSkills`. Read a single `step_id`, omit it for a full review, or use `view: "edit"` to get the editable `flow`. Both tools return `activeFlowId` and report a Studio switch once via `activeFlowNotice`. |
+| `flow_use` | Activate by exact technical name, flow ID, display name or slug. Import a private copy when needed. Returns `WORKFLOW.md`, steps, edges, revision, gate rules and RSI summary. A switch includes `previousFlowId` and `skillSwitchNotice`. Step bodies load on demand. |
+| `flow_put` | Save the edited `flow` and its generated `SKILL.md` with `expected_revision`. Reload and merge on a conflict. |
 | `flow_rsi` | Record the post-run benchmark evaluation (`loss` ≥ 0, boolean `passed`, short `note`) and return `iterate` / `confirm` / `stabilize` with the next instruction. `action: "feedback"` records user criticism (required `feedback`, optional `loss` default `1`) as `source: "user_feedback"`, forces a failed evaluation, and always returns `iterate`. `action: "reset"` clears history. It never edits or executes steps. |
 | `flow_evaluate` | Evaluate Boolean gates from upstream values without running Agent steps. |
-| `flow_progress` | Report live step progress for the active workflow. `step_id` + `running`/`done`/`failed`/`skipped` pulses or badges one node; omit `step_id` with `completed`/`cancelled`/`failed` to close the run; `reset` clears the overlay. |
+| `flow_progress` | Pass `flow_id`, `expected_revision` and `step_id`. Starting with `running` fetches that step’s current `STEP.md` in `step.content`. Report `done`, `failed` or `skipped`. Omit `step_id` for `completed`, `cancelled`, `failed` or `reset`. |
 | `flow_finalize_canvas` | After direct file edits, queue Studio's invisible deterministic finalize action and skip a redundant main-Session review. |
 | `flow_delete` | Delete a Session flow or shared template; managed workspaces are moved to trash. |
 
@@ -112,7 +112,7 @@ Using one Session for multiple DSF Skills works through the active pointer: ever
 
 The first time you open the DeepSeek Flow tab, the resident prompt asks whether DeepSeek Flow should become your resident Skill. While resident mode is on:
 
-- the complete DeepSeek Flow instructions and an exclusive skill-creation policy are injected into every model step (`deepseek-flow:resident` system-prompt section), so no slash command or skill load is required;
+- the `deepseek-flow:resident` system prompt routes skill authoring and feedback on every model step. It checks for reusable skills first. No slash command is required.
 - the runtime `skill-creator` name is owned by DeepSeek Flow and redirects to `flow_create` / `flow_put` / `flow_use`;
 - the bundled `deepseek-flow` Skill and every `dsf-*` Skill stay available in the normal skill catalog;
 - **proactive capture** turns repeatable work into Skills without waiting for an explicit request: recurring tasks or corrections, fixed multi-step procedures/checklists, reusable templates/reference files/scripts, and “from now on / every time” instructions become a reused, updated, or newly created DSF Skill. Strong signals trigger a brief statement followed by `flow_create`; weak signals get one concise offer. One-off tasks, live data from an external service/MCP connector, and universal preferences are not captured;
@@ -122,13 +122,21 @@ The choice is stored globally in `<DSH_HOME>/deepseek-flow/settings.json` and ca
 
 ## Active workflow & cross-session switching
 
-The Studio toolbar's workflow dropdown lists **every historical workflow**, grouped by origin: current session first, other sessions next, shared templates last. Switching to another session's workflow imports an independent copy of its document workspace into the current session — external custom `docRoot`s are referenced, never copied. Shared templates are also copied into the current session's own managed workspace on switch, so edits never pollute the shared original.
+The Studio toolbar's workflow dropdown lists **every historical workflow**, grouped by origin: current session first, other sessions next, shared templates last. Selecting a workflow from another session copies the Markdown and its retained history into an independent workspace. The copy uses its own paths even if the source specified a custom `docRoot`. Shared templates are also copied into the current session's own managed workspace on switch, so edits never pollute the shared original.
 
 Each session persists an `activeFlowId` (the workflow last used in Studio) inside `sessions/<id>.json`. Reopening Studio auto-selects it, and because both the pointer and the history listing (`dflow/allFlows`) are read straight from disk, the dropdown stays fully populated after a `dsh web` restart or a machine reboot. A brand-new session starts with an empty canvas and a hint to pick a past workflow from the dropdown, import JSON, or ask the agent to create one.
 
 When the user switches workflows mid-conversation, the next `flow_list`/`flow_read` returns an `activeFlowNotice` instructing the agent to run the switched workflow instead of any earlier instruction. The notice fires exactly once; if the active workflow did not change, nothing is said and the conversation continues uninterrupted.
 
-`flow_create` accepts an optional `language` parameter (`"en"` or `"zh"`) and optional `rsi` config. The Agent should pass the user's current language so default names (`New Flow` / `新工作流`), default step labels, gate prompts, and `WORKFLOW.md` prose are generated in the right language. The user can still override the name explicitly.
+The interface follows the Harness locale. The plugin writes instructions in English and preserves user-authored text. `flow_create` still accepts `language` as presentation metadata.
+
+### Reviewing changes
+
+**History** keeps the original workflow and its five most recent past revisions, separate from the current one. The original appears once even when it is recent. Older installations without snapshots retain the earliest available copy from upgrade. Preview the master and step documents before restoring. A restore creates a new active revision and keeps the one it replaced.
+
+**File** contains JSON import, export and deletion. JSON includes the Markdown and relative document paths. Local workspace paths, session identifiers and revision tokens are omitted. Import opens a canvas draft for review.
+
+If the same document changes on disk and in Studio, reload and merge before saving. Changes to unrelated files are preserved. Saves stage all writes together and replace each file atomically. On an I/O error, the plugin attempts to roll back published changes. This does not guarantee recovery from a process or power failure.
 
 ## Logic gates
 
@@ -169,6 +177,8 @@ Domain-standard losses include `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k
 - **iterate** — rewrite the complete workflow with `flow_put` (all affected documents, shorter and clearer); never append lessons, logs, or accumulated hints;
 - **confirm** — keep the documents, re-evaluate, and record again;
 - **stabilize** — stop changing; when inputs, materials, or environment change, evaluate again and call `flow_rsi`; failure or a revision change restarts the loop.
+
+On `iterate` the Session Agent follows `nextCall` to read the editable workflow, writes the complete replacement with `flow_put`, then calls `flow_use` to reload it. Saving and activation happen together. Studio follows automatically with no Save or Apply click. New Sessions inherit the latest RSI rewrite or restore and its bounded history. Existing Session copies stay independent.
 
 RSI history is stored per Session under `ui-state/rsi-<session>.json` and is keyed to the flow revision: a full rewrite through `flow_put` increments the revision and starts a fresh stability streak. `flow_rsi` is a projection tool — DeepSeek Flow still does not execute workflow steps.
 
@@ -224,8 +234,10 @@ DeepSeek Flow projects the current Session's progress onto the flowchart without
 
 - flashes and pulses the node whose status is `running`;
 - shows `done` / `failed` / `skipped` badges on finished nodes;
-- lights edges around the active step, marks steps in the document rail, and shows a live bar with the current step, status, note, and a **Focus current step** button;
-- clears the overlay when the run is marked `completed` / `cancelled`, when `reset` is called, or after 30 minutes without an update.
+- lights connections as their target steps are reached. The progress bar counts reported outcomes and offers **Focus current step**.
+- keeps the final state visible until reset, a new run or a new revision. After 30 minutes of inactivity an unfinished run appears cancelled.
+
+Open **RSI** to review the five most recent evaluations, including user feedback, loss and the current revision’s passing streak.
 
 Progress lives under the plugin's `ui-state/runs-<session>.json` file and persists across Studio reloads. It contains only step status, timestamps, and short notes: no conversation transcript, no workflow execution engine, and no execution history browser.
 
@@ -254,6 +266,8 @@ bash scripts/ensure-deps.sh
 ```
 
 After changing client code, rebuild and hard-refresh the browser. Host changes require restarting `dsh web`.
+
+Run `pnpm check` for unit tests, a client build and a smoke test. For end-to-end coverage, run `pnpm test:harness` with a local `dsh` executable on PATH or set `DSH_CLI` to its path. On Windows, `DSH_DESKTOP` can point to `DeepSeek Harness.exe`. Use Playwright Chromium or set `DSH_BROWSER=msedge`. The test creates a temporary profile and uses a scripted local model adapter. It checks real tool calls, slash invocation, flow switching, progress, routing, retries, history, RSI, JSON round-trips, Session topology review and document assistance without an API key.
 
 <details>
 <summary>Repository layout</summary>

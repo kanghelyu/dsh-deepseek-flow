@@ -232,3 +232,40 @@ test("cancel aborts the active child Agent and still disposes its run", async ()
   assert.equal(host.assistControllers.size, 0);
   assert.equal(host.assistRuns.size, 0);
 });
+
+test("managed Harness reviews use caller delivery, host depth and the original parent", async () => {
+  const parent = { id: "session-a" };
+  let disposed = false;
+  const host = {
+    assistControllers: new Map(), assistRuns: new Map(),
+    agentCtx: {
+      agents: { get: () => parent },
+      subagents: {
+        getProvider(name) {
+          return name === "fork" ? { capabilities: { outputSchema: true, depthLimit: true } } : undefined;
+        },
+        resolveMaxDepth: () => 1,
+        async startActivation(spec) {
+          assert.equal(spec.provider, "fork");
+          assert.equal(spec.delivery, "caller");
+          assert.equal(spec.parent, parent);
+          assert.equal(spec.maxDepth, 1);
+          assert.match(spec.prompt[0].text, /structured_output/);
+          assert.ok(spec.outputSchema);
+          return {
+            childId: "managed-review",
+            result: Promise.resolve({ stopReason: "completed", structured: { summary: "Ok", findings: [] } }),
+            dispose: async () => { disposed = true; }
+          };
+        }
+      }
+    }
+  };
+  const result = await runAgentAssist(host, {
+    requestId: "review", sessionId: parent.id, mode: "logic", flow: flowFixture()
+  });
+  assert.equal(result.agent.runId, "managed-review");
+  assert.ok(disposed);
+  assert.equal(host.assistRuns.size, 0);
+  assert.equal(host.assistControllers.size, 0);
+});

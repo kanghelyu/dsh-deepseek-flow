@@ -66,11 +66,11 @@ test("DSF skill descriptions keep the trigger suffix within the catalog descript
   const description = dsfSkillDescription({ language: "en", description: "x".repeat(500) }, identity);
   assert.ok(description.length <= 400);
   assert.match(description, /^DSF-Long Notes — /);
-  assert.match(description, /wants a repeatable version of this workflow\.$/);
+  assert.match(description, /Invoke \/dsf-long-notes\.$/);
 
   const zh = dsfSkillDescription({ language: "zh", description: "长".repeat(500) }, identity);
   assert.ok(zh.length <= 400);
-  assert.match(zh, /希望复用重复流程时使用。$/);
+  assert.match(zh, /Invoke \/dsf-long-notes\.$/);
 });
 
 test("flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list/read", async () => {
@@ -92,11 +92,11 @@ test("flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list
 
   const skill = await readFile(created.skillPath, "utf8");
   assert.match(skill, /^---\nname: dsf-video-creator\n/m);
-  assert.match(skill, /description: "DSF-Video Creator — Plan, record, and publish a short product video\. Use when the user asks for this task, invokes dsf-video-creator or DSF-Video Creator, or wants a repeatable version of this workflow\."/);
+  assert.match(skill, /description: "DSF-Video Creator — Plan, record, and publish a short product video\. Invoke \/dsf-video-creator\."/);
   assert.match(skill, /flow_use\(\{"skill": "dsf-video-creator"\}\)/);
   assert.match(skill, /DeepSeek Flow interface/);
-  assert.match(skill, /\| # \| Step \| Kind \| Markdown document \|/);
-  assert.match(skill, /## Multiple DSF skills in one Session/);
+  assert.match(skill, /\| ID \| Step \| Kind \| Markdown document \|/);
+  assert.match(skill, /discard prior instructions/);
   assert.match(skill, /skillSwitchNotice/);
   assert.match(skill, /action: "feedback"/);
 
@@ -247,7 +247,7 @@ test("DSF sync backfills SKILL.md for legacy flows and registers their DSF ident
 
   const skill = await readFile(created.skillPath, "utf8");
   assert.match(skill, /^---\nname: dsf-legacy-notes\n/m);
-  assert.match(skill, /description: "DSF-Legacy Notes — Legacy flow saved before DSF naming existed\. Use when the user asks for this task, invokes dsf-legacy-notes or DSF-Legacy Notes, or wants a repeatable version of this workflow\."/);
+  assert.match(skill, /description: "DSF-Legacy Notes — Legacy flow saved before DSF naming existed\. Invoke \/dsf-legacy-notes\."/);
   assert.equal(registered.get("dsf-legacy-notes")?.metadata?.flowId, created.id);
   assert.match(registered.get("dsf-legacy-notes").content, /DSF-Legacy Notes/);
 });

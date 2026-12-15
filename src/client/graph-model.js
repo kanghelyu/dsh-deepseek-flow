@@ -5,14 +5,14 @@ import {
   normalizeGateType,
   validateGateBranch
 } from "../../lib/condition-gates.js";
-import { isFeedbackEdge, stableTopologicalOrder } from "../../lib/graph-analysis.js";
+import { isFeedbackEdge, placeFlowNodes } from "../../lib/graph-analysis.js";
 
 export function branchDisplayLabel(branch, copy) {
   return copy?.branchLabel?.[branch] ?? String(branch ?? "");
 }
 
 export function flowToCanvasNodes(flow, positionOverrides) {
-  return (flow?.nodes ?? []).map((node) => ({
+  return placeFlowNodes(flow?.nodes ?? [], flow?.edges ?? []).map((node) => ({
     id: node.id,
     type: "flow",
     position: positionOverrides?.[node.id] ?? node.position ?? { x: 120, y: 80 },
@@ -34,10 +34,28 @@ export function flowToCanvasEdges(edges, copy) {
     return {
       ...edge,
       type: "workflow",
+      ...(branch ? { sourceHandle: branch } : {}),
       ...(edge.label ? { label: edge.label } : {}),
       ...(generatedLabel ? { label: generatedLabel, autoLogicLabel: true } : {})
     };
   });
+}
+
+// A portable workflow carries relative document bindings and the Markdown
+// itself. Session ownership, absolute paths and conflict tokens stay local.
+export function portableFlow(flow) {
+  if (typeof flow?.id !== "string" || !flow.id.trim() || flow.id === "__proto__" ||
+      !Array.isArray(flow.nodes) || !Array.isArray(flow.edges) ||
+      flow.nodes.some((node) => typeof node?.id !== "string" || !node.id.trim() ||
+        node.id === "__proto__" || typeof node.kind !== "string") ||
+      flow.edges.some((edge) => typeof edge?.source !== "string" || typeof edge.target !== "string")) {
+    throw new Error("Expected a workflow id, nodes and edges.");
+  }
+  const {
+    docRoot, sessionId, revision, originalRevision, revisionSource, publishedAt, createdAt, updatedAt, documentBase, skillPath,
+    skillName, skillDisplayName, workflowStructureSignature, ...portable
+  } = flow;
+  return portable;
 }
 
 export function serializeFlow(currentFlow, nodes, edges) {
@@ -116,19 +134,7 @@ export function reconnectFlowEdge(oldEdge, connection, edges) {
 }
 
 export function layoutNodes(nodes, edges) {
-  const analysis = stableTopologicalOrder(nodes, edges);
-  const level = analysis.depth;
-  const fallbackLevel = Math.max(0, ...level.values()) + 1;
-  nodes.forEach((node, index) => {
-    if (!level.has(node.id)) level.set(node.id, fallbackLevel + index);
-  });
-  const rows = new Map();
-  return nodes.map((node) => {
-    const column = level.get(node.id) ?? 0;
-    const row = rows.get(column) ?? 0;
-    rows.set(column, row + 1);
-    return { ...node, position: { x: 70 + column * 245, y: 90 + row * 160 } };
-  });
+  return placeFlowNodes(nodes, edges, { preserve: false, x: 70, y: 90 });
 }
 
 export function logicSnapshot(flow) {
@@ -155,4 +161,18 @@ export function logicSnapshot(flow) {
       feedback: edge.feedback ?? null
     }))
   });
+}
+
+// Only reported outcomes count. A terminal run never fabricates step results.
+export function liveProgress(nodes = [], run, labels = {}) {
+  const counts = { done: 0, skipped: 0, failed: 0 };
+  for (const node of nodes) {
+    const status = run?.steps?.[node.id]?.status;
+    if (Object.hasOwn(counts, status)) counts[status]++;
+  }
+  return {
+    total: nodes.length,
+    resolved: counts.done + counts.skipped + counts.failed,
+    detail: Object.entries(counts).map(([key, count]) => `${labels[key] ?? key} ${count}`).join(" · ")
+  };
 }

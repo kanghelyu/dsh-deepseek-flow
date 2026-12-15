@@ -93,12 +93,12 @@ my-workflow/
 | 工具 | 用途 |
 | --- | --- |
 | `flow_create` | 创建任意 skill 或多步骤工作流，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环；接受可选的 `language`、`rsi`（`benchmark`、`metric`、`loss`、`target`、`window`）和 `skill_slug`（`dsf-*` 技术名）。 |
-| `flow_list` / `flow_read` | 查找工作流，读取总控文档、步骤文档、revision、拓扑、逻辑契约、RSI 配置和 `rsiState` 摘要，以及 DSF Skill 元数据（`skillName`、`skillDisplayName`、`skillPath`）；两者都会返回当前激活的 `activeFlowId`，若用户刚在 Studio 切换了工作流，还会附带一次性 `activeFlowNotice`——Agent 应改用切换后的工作流并忽略早期关于运行其他工作流的指令；无通知则保持对话连续性。 |
-| `flow_use` | 通过 `DSF-*` 展示名、`dsf-*` 技术名、flow id 或 slug 激活 DSF Skill；需要时先导入当前 Session，再设为激活并返回完整工作流和 skill 元数据，流程图与实时步骤追踪会同步跟随。当前激活工作流改变时返回 `previousFlowId`、`switched: true` 与 `skillSwitchNotice`；Agent 触发的激活不会在后续 `flow_list`/`flow_read` 中再次冒充 Studio 切换通知。 |
-| `flow_put` | 导入或原子更新完整 flow 定义（含 RSI 配置）；调用成功即代表已经持久化，同时重写 `SKILL.md`。 |
+| `flow_list` / `flow_read` | 列出当前会话、共享流程和可导入的 `availableSkills`。传入 `step_id` 仅读取一个步骤，默认读取全部文档供审阅，`view: "edit"` 返回可编辑的 `flow`。两者都会返回 `activeFlowId`，并通过 `activeFlowNotice` 告知一次用户在 Studio 中的切换。 |
+| `flow_use` | 用准确的技术名、流程 ID、展示名或 slug 激活 Skill，必要时导入会话副本。返回 `WORKFLOW.md`、步骤映射、连线、版本、门控规则和 RSI 摘要，步骤正文按需读取。切换时另有 `previousFlowId` 和 `skillSwitchNotice`。 |
+| `flow_put` | 携带 `expected_revision` 保存编辑后的完整 `flow`，并同步生成 `SKILL.md`。遇到冲突请重新读取并合并。 |
 | `flow_rsi` | 记录运行后的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `iterate` / `confirm` / `stabilize` 及下一步指令；`action: "feedback"` 记录用户反馈（必填 `feedback`，可选 `loss` 默认 `1`），保存为 `source: "user_feedback"`，强制失败并始终返回 `iterate`；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
 | `flow_evaluate` | 根据上游值计算布尔门，不运行任何 Agent 步骤。 |
-| `flow_progress` | 上报当前工作流的实时步骤进度：`step_id` + `running`/`done`/`failed`/`skipped` 点亮单个节点；省略 `step_id` 并传 `completed`/`cancelled`/`failed` 结束整次运行；`reset` 清除进度覆盖层。 |
+| `flow_progress` | 传入 `flow_id`、`expected_revision` 和 `step_id`。上报 `running` 时，`step.content` 返回最新的 `STEP.md`。结束步骤时上报 `done`、`failed` 或 `skipped`。省略 `step_id` 时可上报整次运行的 `completed`、`cancelled`、`failed` 或 `reset`。 |
 | `flow_finalize_canvas` | Agent 直接改文件后，排队触发 Studio 的不可见确定性定稿动作，跳过主 Session 重复审核。 |
 | `flow_delete` | 删除 Session 工作流或共享模板；托管工作区会移入回收区。 |
 
@@ -112,7 +112,7 @@ DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill。展�
 
 第一次打开 DeepSeek Flow 标签时，常驻提示会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后：
 
-- DeepSeek Flow 的完整说明和「技能创建只走 DeepSeek Flow」的策略会被注入每个模型步骤（`deepseek-flow:resident` system prompt 段落），无需斜杠命令或显式加载；
+- 每个模型步骤都带有精简的 `deepseek-flow:resident` 英文指令，负责接管 Skill 创作、优先复用已有流程并处理用户反馈，无需斜杠命令。
 - 运行时 `skill-creator` 这个名字由 DeepSeek Flow 接管，并重定向到 `flow_create` / `flow_put` / `flow_use`；
 - 内置 `deepseek-flow` Skill 与所有 `dsf-*` Skill 仍照常在技能目录中可用；
 - **主动沉淀 Skill**：遇到重复任务/纠正、固定多步骤流程/清单、可复用模板/参考资料/脚本，或「以后都这样 / 每次按这个流程」之类信号时，不等用户明说也会复用、更新或新建 DSF Skill——强信号先简短说明再用 `flow_create` 创建，弱信号只礼貌提议一次；一次性任务、外部实时服务/MCP 数据、通用个人偏好不会被沉淀；
@@ -122,13 +122,21 @@ DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill。展�
 
 ## 激活工作流与跨 Session 切换
 
-Studio 顶部工具栏的「工作流」下拉列出**全部历史工作流**，按来源分组（当前 Session 在前，其他 Session 其次，共享模板最后）。选中其他 Session 的工作流时，会把它的文档工作区**复制为当前 Session 的独立副本**（外部自定义 docRoot 只挂引用，不复制）。选中共享模板时同样会复制为当前 Session 的独立副本，避免污染共享原件。
+Studio 顶部工具栏的「工作流」下拉列出**全部历史工作流**，按来源分组（当前 Session 在前，其他 Session 其次，共享模板最后）。选中其他 Session 的工作流时，会把 Markdown 文档和保留的版本历史**复制为当前 Session 的独立副本**。即使源工作流使用了自定义 `docRoot`，副本也有自己的文档路径。选中共享模板时同样会复制为当前 Session 的独立副本，避免污染共享原件。
 
 每个 Session 把 `activeFlowId`（Studio 中最后使用的工作流）持久化在 `sessions/<id>.json` 里：重新打开 Studio 会自动选中它；指针与历史列表（`dflow/allFlows`）都直接从磁盘读取，重启 dsh web 甚至重启电脑后下拉依然完整，不会为空。新开 Session 画布为空，提示可从下拉选择历史工作流、导入 JSON 或让 Agent 新建。
 
 用户在对话中途切换工作流后，下一次 `flow_list`/`flow_read` 会返回一次性 `activeFlowNotice`，指示 Agent 运行切换后的工作流而非早前指令；通知只发一次，激活工作流没变时什么都不说，对话完全连续。
 
-`flow_create` 支持可选 `language`（`"en"` 或 `"zh"`）和可选 `rsi` 配置。Agent 调用时应传入用户当前语言，使默认名称（`New Flow` / `新工作流`）、默认步骤标签、门控提示和 `WORKFLOW.md` 文案按用户语言生成；用户仍可显式覆盖名称。
+界面跟随 Harness 语言，插件生成的指令使用英文，保留用户编写的原文。`flow_create` 的 `language` 参数仍可记录界面语言。
+
+### 审阅与恢复
+
+工具栏的**版本历史**固定保留原初版，另存最近 5 个历史版本，当前版单独保存。原初版与最近版本重合时只显示一次。旧工作流若没有历史快照，将保留升级时能读到的最早版本。回退前可以预览总控文档和步骤文档。回退会生成并启用新版本，回退前的版本也可以恢复。
+
+导入、导出 JSON 和删除操作位于**文件**菜单。JSON 保留 Markdown 正文及相对路径，去除本地工作区路径、会话标识和版本标记。导入后先在画布中审阅草稿。
+
+在 Studio 和外部编辑器中同时修改同一份文档时，请重新读取并合并。其他文档的独立改动会保留。保存时先暂存全部内容，再逐文件原子替换。遇到写入错误会尝试回滚。进程崩溃或断电时不保证整批恢复。
 
 ## 条件框与逻辑门
 
@@ -208,8 +216,10 @@ DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变
 
 - 让 `running` 状态的节点闪烁发光；
 - 给已结束节点显示 `done` / `failed` / `skipped` 徽标；
-- 点亮当前步骤相邻连线、在文档栏标记对应步骤，并显示实时进度条（当前步骤、状态、备注和**定位当前步骤**按钮）；
-- 在整次运行被标记为 `completed` / `cancelled`、调用 `reset`，或超过 30 分钟没有更新时清除覆盖层。
+- 实际走到下游步骤时点亮相应连线。实时进度条按已上报的步骤结果计数，并支持定位当前步骤。
+- 保留最终状态，直到重置、开始新一轮运行或保存新版本。运行中超过 30 分钟没有更新会显示为已取消。
+
+点击 **RSI** 可以查看最近五次评估、用户反馈、loss 和当前版本的连续通过次数。
 
 进度保存在插件目录的 `ui-state/runs-<session>.json` 中，刷新 Studio 后仍会恢复。它只包含步骤状态、时间和简短备注，不保存对话正文，不包含工作流执行引擎，也没有执行历史浏览器。
 
@@ -226,6 +236,8 @@ DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变
 - **iterate**——用 `flow_put` 全量重写整个工作流（更新所有受影响的文档，更短更清晰），禁止追加经验、日志或提示；
 - **confirm**——保持文档不变，再次评估并记录；
 - **stabilize**——停止改动；输入、材料或环境变化时重新评估并调用 `flow_rsi`；失败或 revision 变化都会重启循环。
+
+进入 `iterate` 后，Session Agent 按 `nextCall` 读取完整工作流，用 `flow_put` 写入全量改写并自动启用，再用 `flow_use` 读取新版。Studio 自动同步，无需点击保存或应用。新会话首次调用会继承最新的 RSI 改写或回退结果及其版本历史，已有独立副本的会话保留自己的版本。
 
 RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，并按 flow revision 计算连续通过次数：一次 `flow_put` 全量重写会提升 revision、重新开始稳定性计数。`flow_rsi` 仍是投影工具——DeepSeek Flow 不执行工作流步骤。
 
@@ -253,7 +265,9 @@ pnpm run smoke
 bash scripts/ensure-deps.sh
 ```
 
-修改 Client 后需要重新构建并硬刷新浏览器；修改 Host 后还需要重启 `dsh web`。
+修改 Client 后需要重新构建并硬刷新浏览器，修改 Host 后还需要重启 `dsh web`。
+
+运行 `pnpm check` 执行单元测试、构建和冒烟测试。运行 `pnpm test:harness` 可在临时配置中执行真实宿主端到端测试。使用 PATH 中的 `dsh` 或通过 `DSH_CLI` 指定可执行文件。Windows 也可将 `DSH_DESKTOP` 指向 `DeepSeek Harness.exe`。默认使用 Playwright Chromium，使用 Edge 时设置 `DSH_BROWSER=msedge`。测试通过本地脚本控制模型选择，验证真实工具调用、斜杠菜单、流程切换、进度、逻辑门、重试、版本恢复、RSI、JSON 导入导出、Session 拓扑审阅和 AI 文档助手，无需 API 密钥。
 
 <details>
 <summary>仓库结构</summary>

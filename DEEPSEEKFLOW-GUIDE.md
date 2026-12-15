@@ -35,7 +35,7 @@ The plugin ships with the `deepseek-flow` skill, registered automatically. Trigg
 
 On a clear request, the Agent's first action is `flow_create`. One call auto-creates the skill/workflow: the master `WORKFLOW.md`, each `STEP.md` workspace, the canvas layout, the routing + benchmark gates, and the built-in RSI loop. It does not ask the user to pre-create a workflow or to decide details the Agent can reasonably fill in; you open the DeepSeek Flow tab to inspect. Later, "execute this workflow" runs it step by step in the Session.
 
-**Language-aware naming**: when calling `flow_create`, the Agent should pass `language: "en"` or `language: "zh"` to match the user's language. Default node labels (`Input`, `Output`, `Step N`), the default four gate steps, generated prose, and the RSI section are written in that language. The optional `rsi` parameter selects the benchmark, metric, loss, target, and stability window.
+**Prompt language.** The plugin generates English instructions. Harness controls the interface language, and user-authored text is preserved. The optional `rsi` setting selects the benchmark, metric, loss, target and stability window.
 
 ## 4. Canvas operations
 
@@ -48,7 +48,8 @@ On a clear request, the Agent's first action is `flow_create`. One call auto-cre
 | Fit entire flow | Toolbar button (auto-fits only when switching workflows; adding nodes no longer jumps the view) |
 | Move node | Drag a node — this is **layout only**, not a topology change. It auto-saves without triggering "Apply changes". Dragging is smooth. |
 | Undo / redo | Ctrl/⌘+Z / Shift+Ctrl/⌘+Z |
-| Delete workflow | Toolbar "Delete" button. After confirmation, plugin-managed workspaces go to the trash area; shared templates can also be deleted |
+| Manage workflows | Use **File** to import, export or delete. Confirm deletion to move a managed workspace to trash. |
+| Review changes | **History** pins the original (earliest available on upgrade) and keeps the last five past revisions. Restore makes a new active revision. |
 | Switch workflow | Dropdown selector. It lists **all historical workflows** grouped by originating session (current session first, shared templates last). Selecting another session's workflow copies it as an independent current-session copy. If unapplied canvas drafts exist, a "Discard changes and switch" confirmation appears first. |
 | Dialog shortcuts | ESC exits the topmost dialog/menu first; only when nothing is open does it clear canvas selection |
 | Layout | Left/right panels and bottom assistant can be resized by dragging dividers; below a threshold they collapse automatically |
@@ -63,8 +64,12 @@ While the current Session executes a workflow, it calls `flow_progress` to repor
 
 - the `running` node pulses and glows;
 - finished nodes show `done` / `failed` / `skipped` badges;
-- edges around the active step light up, rail steps show status dots, and a live bar under the toolbar shows the current step, status, note, and a **Focus current step** button;
-- the overlay clears when the run is marked `completed` / `cancelled`, when `reset` is called, or after 30 minutes without updates.
+- a connection lights when execution reaches the next step. The bar shows reported outcomes and offers **Focus current step**.
+- final status stays visible until reset, a new run or a new revision. An unfinished run appears cancelled after 30 minutes without an update.
+
+Start with `flow_use`. Pass its `id` and `revision` as `flow_id` and `expected_revision`. Each `running` report returns the current `STEP.md` in `step.content`. For review use `flow_read` with a single `step_id` or omit it for the entire workflow. To edit, request `view: "edit"` and send the returned `flow` to `flow_put` with the same revision.
+
+Open **RSI** to inspect the last five evaluations, including feedback and the current revision’s passing streak. On `iterate`, the Session Agent writes the full replacement with `flow_put` and immediately reloads it with `flow_use`. Studio follows without a Save or Apply click. New Sessions inherit the latest rewrite or restore with its history. Existing copies stay independent.
 
 Progress is stored in `deepseek-flow/ui-state/runs-<session>.json` and survives reopening Studio. It is a lightweight projection only: no workflow runner, no transcript storage, and no execution history browser.
 
@@ -103,7 +108,7 @@ The first time you open Studio, a dialog asks whether DeepSeek Flow should becom
 
 While resident mode is on:
 
-- DeepSeek Flow is always active without a slash command or an explicit skill load: its full instructions and exclusive skill-creation policy are injected into every model step as the `deepseek-flow:resident` system-prompt section.
+- The compact `deepseek-flow:resident` system prompt handles skill routing, reuse and feedback at every model step. No slash command is required.
 - The `skill-creator` name is taken over by DeepSeek Flow and redirects to `flow_create` / `flow_put` / `flow_use`. All requests to create, design, edit, improve, or package a skill go through DeepSeek Flow.
 - **Proactive skill capture.** The Agent watches for repeatable work — the same task repeated, recurring corrections/preferences, fixed multi-step procedures/checklists, reusable templates/reference files/scripts, or “from now on / every time” signals — and checks `flow_list` for a matching DSF Skill before either updating it via `flow_put` or creating one via `flow_create` after a brief statement. Weaker signals get one concise offer. One-off tasks, live data from an external service/MCP connector, and universal personal/project preferences are not turned into Skills.
 - **User feedback drives RSI.** Negative user feedback is recorded immediately with `flow_rsi` `action: "feedback"` rather than waiting for an explicit benchmark run.

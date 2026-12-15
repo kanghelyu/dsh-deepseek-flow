@@ -6,6 +6,7 @@ import {
   connectionProblemMessage,
   flowToCanvasEdges,
   flowToCanvasNodes,
+  portableFlow,
   layoutNodes,
   logicSnapshot,
   reconnectFlowEdge,
@@ -162,4 +163,24 @@ test("logic snapshots contain semantic content without canvas-only metadata", ()
   assert.equal(snapshot.nodes[0].gateType, "ifElse");
   assert.equal(snapshot.nodes[0].content, "Check it");
   assert.equal(snapshot.edges[0].sourceHandle, "true");
+});
+
+test("portable JSON excludes machine-specific state and round-trips branch handles", () => {
+  const original = {
+    id: "portable", name: "Review", workflowContent: "# Document", docs: { route: "route/STEP.md" },
+    nodes: [{ id: "route", kind: "condition", data: { gateType: "ifElse" } }, { id: "ship", kind: "output" }],
+    edges: [{ id: "e", source: "route", target: "ship", branch: "true" }],
+    docRoot: "/private/path", sessionId: "private", skillPath: "/private/SKILL.md", revision: 99,
+    documentBase: { workflow: "private" }, workflowStructureSignature: "private"
+  };
+  const flow = portableFlow(original);
+  const json = serializeFlow(flow, flowToCanvasNodes(flow), flowToCanvasEdges(flow.edges, copy));
+  assert.equal(json.edges[0].sourceHandle, "true");
+  assert.equal(json.revision, undefined);
+  assert.equal(json.workflowContent, original.workflowContent);
+  assert.deepEqual(json.docs, original.docs);
+  assert.doesNotMatch(JSON.stringify(json), /private/);
+  assert.equal(original.revision, 99);
+  assert.throws(() => portableFlow({ ...original, nodes: [null] }), /nodes and edges/);
+  assert.throws(() => portableFlow({ ...original, edges: [null] }), /nodes and edges/);
 });

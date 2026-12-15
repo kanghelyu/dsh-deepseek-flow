@@ -1,3 +1,5 @@
-# 试运行与截图调试
+# Debug
 
-实际启动项目并走通关键路径。在初始状态、主要交互、异常状态和修复后状态截图；记录错误、原因、修改与复测结果。
+Routing gate: Launch the project and exercise the critical path.
+
+Benchmark gate: Capture initial, interactive, error and post-fix states. Record each error, cause, fix and retest.

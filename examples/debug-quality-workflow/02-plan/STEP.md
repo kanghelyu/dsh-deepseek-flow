@@ -1,3 +1,5 @@
-# 规划与拆解
+# Plan
 
-先阅读 `../WORKFLOW.md`，检查项目现状与风险，再给出有依赖顺序的实现、调试和质检计划。
+Routing gate: Read WORKFLOW.md and map dependencies and risks.
+
+Benchmark gate: Each acceptance check has an implementation task and a way to test it.

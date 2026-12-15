@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyReviewedTopology,
+  documentsChanged,
   mergeDocumentEdits,
+  refreshCanvasDocuments,
   topologyDiff,
   topologyProjection,
   topologySignature,
@@ -90,6 +92,7 @@ test("reviewed topology preserves latest existing Markdown and initializes new b
   ];
   const reviewed = topologyProjection(draft);
   const rebuilt = applyReviewedTopology(current, draft, reviewed);
+  assert.deepEqual(rebuilt.nodes.map((node) => node.position), draft.nodes.map((node) => node.position));
   assert.equal(rebuilt.workflowContent, "# Latest workflow edit");
   assert.equal(rebuilt.nodes.find((node) => node.id === "output").data.instructions, "# Latest output edit");
   assert.equal(rebuilt.nodes.find((node) => node.id === "check").data.prompt, "# Draft check");
@@ -114,4 +117,26 @@ test("Session-saved topology is adopted without a redundant canvas review", () =
   documentOnly.revision = 6;
   documentOnly.workflowContent = "# New Markdown";
   assert.equal(topologySyncDecision(base, localDraft, documentOnly), "documents-only");
+});
+
+test("RSI refreshes stale canvas and undo documents while keeping unsaved topology", () => {
+  const saved = flowFixture();
+  const incoming = structuredClone(saved);
+  incoming.nodes[0].data.instructions = "# Read revised inputs";
+  incoming.docs.input = "new-input/STEP.md";
+  const canvas = [
+    { id: "input", position: { x: 51, y: 39 }, data: { ...saved.nodes[0].data, kind: "input", label: "Draft label" } },
+    { id: "new", data: { label: "Check", kind: "agent", prompt: "Preserve my new step" } }
+  ];
+  const latest = refreshCanvasDocuments(canvas, incoming);
+  assert.equal(latest[0].data.label, "Draft label");
+  assert.equal(latest[0].data.instructions, "# Read revised inputs");
+  assert.equal(latest[0].data.docPath, "new-input/STEP.md");
+  assert.equal(latest[1].data.prompt, "Preserve my new step");
+  assert.deepEqual(latest[0].position, canvas[0].position);
+  assert.equal(latest.length, 2);
+  assert.equal(documentsChanged(incoming, mergeDocumentEdits(incoming, incoming, latest)), false);
+  assert.equal(documentsChanged(incoming, mergeDocumentEdits(incoming, incoming, canvas)), true);
+  assert.equal(documentsChanged(incoming, { ...incoming, workflowContent: "# Changed" }), true);
+  assert.equal(documentsChanged(incoming, { ...incoming, docs: saved.docs }), true);
 });

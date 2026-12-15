@@ -1,3 +1,5 @@
-# 实现与产出
+# Build
 
-根据计划完成核心修改；保留现有兼容行为，补齐必要测试和说明，产物放在本步骤工作区或项目约定位置。
+Routing gate: Implement the change. Keep compatible behavior, tests and documentation together.
+
+Benchmark gate: Check the modified paths and list the artifacts to exercise.

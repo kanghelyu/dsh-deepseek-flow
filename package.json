@@ -62,6 +62,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:harness": "node scripts/build.mjs && node scripts/harness-e2e.mjs",
     "smoke": "node scripts/client-smoke.mjs",
     "check": "node --test test/*.test.mjs && node scripts/build.mjs && node scripts/client-smoke.mjs"
   },

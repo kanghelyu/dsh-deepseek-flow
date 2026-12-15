@@ -77,10 +77,12 @@ test("arrows stay prominent across themes, never fill, and long flows can fit", 
   assert.match(client, /fill: "var\(--df-brand\)"/);
   assert.match(client, /fill:none!important/);
   assert.match(client, /stroke-width:2\.6/);
-  assert.match(client, /GRAPH_MIN_ZOOM\s*=\s*0\.5/);
+  assert.ok(Number(client.match(/GRAPH_MIN_ZOOM\s*=\s*([\d.]+)/)?.[1]) <= 0.2);
+  assert.match(client, /--df-node-title/);
+  assert.match(client, /is-overview/);
   assert.match(client, /minZoom:\s*GRAPH_MIN_ZOOM/);
   assert.match(client, /fitAll/);
-  assert.match(client, /}, 600\)/);
+  assert.match(client, /\[currentId, flowInstance, studioWidth, documentsOpen, inspectorOpen\]/);
   assert.doesNotMatch(client, /react-flow__/);
 });
 
@@ -106,8 +108,9 @@ test("DeepSeekFlow reports live progress without a workflow execution endpoint",
     assert.doesNotMatch(source, /workflowEngine/);
   }
   assert.match(host, /name:\s*"flow_progress"/);
-  assert.match(client, /dflow\/runState/);
+  assert.match(client, /dflow\/liveState/);
   assert.match(descriptors, /"runState"/);
+  assert.match(descriptors, /"liveState"/);
   assert.doesNotMatch(host, /name:\s*"flow_runs"/);
   assert.doesNotMatch(client, /className:\s*"df-actionbar"/);
 });
@@ -115,7 +118,7 @@ test("DeepSeekFlow reports live progress without a workflow execution endpoint",
 test("DeepSeekFlow shows stored live progress in the Studio without executing a workflow", () => {
   assert.match(host, /name:\s*"flow_progress"/);
   assert.match(host, /async runState\(sessionId, flowId\)/);
-  assert.match(client, /remoteCall\(connection, "dflow\/runState"/);
+  assert.match(client, /remoteCall\(connection, "dflow\/liveState"/);
   assert.match(client, /data-df-live/);
   assert.match(client, /df-livebar__step/);
   assert.match(client, /is-run-running/);
@@ -158,7 +161,7 @@ test("bottom assistant manually delegates validation and optimization to a one-s
   assert.match(client, /discardOptimization/);
   assert.match(client, /staleSuggestion/);
   assert.match(client, /sessionId, requestId, flow, mode: "logic"/);
-  assert.match(client, /sessionId, requestId: agentRequestId, flow, mode: "optimize"/);
+  assert.match(client, /sessionId, requestId, flow, mode: "optimize"/);
   assert.doesNotMatch(client, /Manual only|全程手动/);
   assert.doesNotMatch(client, /runAssistant\("debug"\)|staticDebug|Static debug|静态 Debug/);
   assert.doesNotMatch(client, /copyForSession|copySession/);

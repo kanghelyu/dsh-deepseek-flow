@@ -31,7 +31,7 @@ test("creates WORKFLOW.md and one STEP.md workspace per node", async () => {
   const workflow = await readFile(join(written.docRoot, "WORKFLOW.md"), "utf8");
 
   assert.match(workflow, /^# 发布工作流/m);
-  assert.match(workflow, /## 执行顺序/);
+  assert.match(workflow, /## Execution order/);
   assert.match(workflow, /截图调试/);
   assert.deepEqual(orderedNodeIds(written), ["input", "step-01", "step-02", "step-03", "output"]);
   assert.equal(Object.keys(written.docs).length, written.nodes.length);
@@ -158,8 +158,8 @@ test("bounded feedback loops preserve deterministic document order and render th
   const written = await writeFlowDocuments(normalizeDocumentFlow(looped, { storageRoot: root, scope: "session-a" }));
   const workflow = await readFile(join(written.docRoot, "WORKFLOW.md"), "utf8");
   assert.deepEqual(orderedNodeIds(written), ["input", "step-01", "step-02", "step-03", "output"]);
-  assert.match(workflow, /## 有界反馈循环/);
-  assert.match(workflow, /最多 3 次/);
+  assert.match(workflow, /## Bounded feedback loops/);
+  assert.match(workflow, /up to 3 retries/);
   assert.match(workflow, /quality checks pass/);
 });
 
@@ -186,10 +186,10 @@ test("generated WORKFLOW.md records executable gate formulas and input predicate
   const written = await writeFlowDocuments(flow);
   const workflow = await readFile(join(written.docRoot, "WORKFLOW.md"), "utf8");
 
-  assert.match(workflow, /## 逻辑门执行契约/);
+  assert.match(workflow, /## Logic gate contract/);
   assert.match(workflow, /`ifElse` · `A`/);
-  assert.match(workflow, /输入 \[nonEmpty\]/);
-  assert.match(workflow, /不得把 AND\/OR\/XOR 当成纯文字标签/);
+  assert.match(workflow, /Input \[nonEmpty\]/);
+  assert.match(workflow, /Never treat AND\/OR\/XOR as labels/);
 });
 
 test("editing workflowContent writes the same WORKFLOW.md", async () => {
@@ -231,9 +231,9 @@ test("bundled debug and quality workflow resolves every Markdown step", async ()
     scope: "example"
   }));
   assert.equal(Object.keys(loaded.docs).length, loaded.nodes.length);
-  assert.match(loaded.nodes.find((node) => node.id === "debug").data.prompt, /关键路径|状态截图/);
-  assert.match(loaded.nodes.find((node) => node.id === "quality").data.prompt, /自动化测试/);
-  assert.match(loaded.workflowContent, /质检不通过/);
+  assert.match(loaded.nodes.find((node) => node.id === "debug").data.prompt, /critical path/);
+  assert.match(loaded.nodes.find((node) => node.id === "quality").data.prompt, /automated tests/);
+  assert.match(loaded.workflowContent, /If a check fails/);
 });
 
 test("scaffold carries gate-style prompts and built-in RSI that survives updates", async () => {

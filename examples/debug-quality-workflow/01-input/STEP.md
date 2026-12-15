@@ -1,3 +1,5 @@
-# 输入
+# Input
 
-收集目标、现有文件、运行环境、约束和验收标准，并把它们整理成结构化任务输入。
+Routing gate: Collect the goal, files, environment and constraints.
+
+Benchmark gate: List the acceptance checks and flag missing inputs.

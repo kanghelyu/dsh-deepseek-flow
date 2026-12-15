@@ -40,7 +40,12 @@ Agent 会自动调用 `flow_create`，完成：
 2. 每步生成一个 `STEP.md` 独立工作区
 3. 画布上画出节点和连线
 
-然后点击顶部 **DeepSeek Flow** 标签，即可看到完整的流程图。
+然后点击顶部 **DeepSeek Flow** 标签，即可看到完整的流程图。界面跟随 Harness 语言，插件生成的提示词统一使用英文。用户原有文档保留原文。
+
+- **运行**　`flow_use` 返回总控文档与步骤映射。用其 `id` 和 `revision` 作为 `flow_id` 与 `expected_revision` 上报进度。每次 `flow_progress` 上报 `running` 时，`step.content` 返回当前步骤的最新正文。
+- **审阅**　`flow_read` 可以用 `step_id` 单独读取某个步骤。`view: "edit"` 返回可直接编辑的 `flow`。用 `flow_put` 和 `expected_revision` 保存，发生冲突时重新读取并合并。
+- **恢复**　工具栏的版本历史固定保留原初版（旧工作流为最早可用版）及最近 5 个历史版本。回退时新增并启用一个版本。文件菜单提供 JSON 导入、导出及删除。
+- **评估**　点击 RSI 可查看最近五次评估、用户反馈和连续通过次数。
 
 ### 第 4 步：DSF Skill 与常驻模式
 
@@ -54,11 +59,11 @@ DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill：
 
 第一次打开 DeepSeek Flow 标签时，会询问是否把 DeepSeek Flow 设为**常驻 Skill**。之后也能在 Studio 工具栏（`常驻 Skill · 已开启/已关闭`）随时切换。开启后：
 
-- 无需斜杠命令或显式加载：完整 DeepSeek Flow 说明和「技能创建只走 DeepSeek Flow」策略会注入每个模型步骤（`deepseek-flow:resident` system prompt 段落）。
+- 无需斜杠命令或显式加载。精简的 `deepseek-flow:resident` 系统指令会在每个模型步骤中处理 Skill 路由、复用及反馈。
 - 接管 `skill-creator` 这个名字并重定向到 `flow_create` / `flow_put` / `flow_use`；所有创建、设计、修改、改进或打包 skill 的请求都交给 DeepSeek Flow。
 - 选择保存在全局 `<DSH_HOME>/deepseek-flow/settings.json`；关闭后会同时移除提示段落与 `skill-creator` 别名。即便项目里存在同名的 `skill-creator` 技能，常驻策略也会要求 Agent 忽略它。
 - **主动沉淀 Skill**：常驻模式会识别重复任务/反复纠正、固定多步骤流程、模板/参考资料/脚本需求，以及「以后都这样 / 每次按这个流程」等信号——先用 `flow_list` 查重，再决定复用、用 `flow_put` 更新或简短说明后调用 `flow_create`；弱信号只提议一次。一次性任务、外部实时服务/MCP 数据、通用偏好不会被沉淀。
-- **用户反馈驱动 RSI**：用户表示结果不好时，立即调用 `flow_rsi` 的 `action: "feedback"`（必填 `feedback`，可选 `loss` 默认 `1`），事件以 `source: "user_feedback"` 保存、强制失败并始终返回 `iterate`，随后全量重写并复测。
+- **用户反馈驱动 RSI**：用户表示结果不好时，立即调用 `flow_rsi` 的 `action: "feedback"`（必填 `feedback`，可选 `loss` 默认 `1`），事件以 `source: "user_feedback"` 保存、强制失败并始终返回 `iterate`，随后由 Session Agent 全量重写并复测。`flow_put` 自动保存并启用新版，随后 `flow_use` 重新读取，无需在 Studio 点击保存或应用。新会话首次调用继承最新改写或回退结果及其历史，已有副本保持独立。
 
 ---
 

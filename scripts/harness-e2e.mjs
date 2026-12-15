@@ -1,0 +1,299 @@
+// Opt-in integration test. No account, external model or existing DSH profile needed.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const scratch = resolve(root, ".test-tmp");
+await mkdir(scratch, { recursive: true });
+const home = await mkdtemp(join(scratch, "harness-"));
+const profile = join(home, "profiles", "web");
+const desktop = process.env.DSH_DESKTOP;
+const env = { ...process.env, DSH_HOME: home };
+const cli = desktop ? ["--expose-internals", join(dirname(desktop), "resources", "app.asar", "dsh",
+  "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")] : [];
+if (desktop) env.ELECTRON_RUN_AS_NODE = "1";
+function launch(...args) {
+  return spawn(desktop ?? process.env.DSH_CLI ?? "dsh", [...cli, "web", ...args], {
+    cwd: home, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"]
+  });
+}
+
+async function install() {
+  const init = launch("--help");
+  init.stdout.resume();
+  init.stderr.resume();
+  assert.equal((await once(init, "exit"))[0], 0, "Failed to initialize the temporary DSH profile");
+  const pkg = JSON.parse(await readFile(join(profile, "package.json"), "utf8"));
+  const plugin = join(profile, "node_modules", "deepseek-flow");
+  const fixture = join(profile, "node_modules", "flow-fixture");
+  await mkdir(plugin, { recursive: true });
+  await mkdir(fixture, { recursive: true });
+  for (const item of ["lib", "skills", "package.json", "cordis.patch.yml"]) {
+    await cp(join(root, item), join(plugin, item), { recursive: true });
+  }
+  await symlink(join(root, "node_modules"), join(plugin, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  await writeFile(join(fixture, "package.json"), JSON.stringify({ name: "flow-fixture", type: "module", main: "index.js" }));
+  await writeFile(join(fixture, "index.js"), `export * from ${JSON.stringify(new URL("./harness-fixture.mjs", import.meta.url).href)};`);
+  pkg.dependencies["deepseek-flow"] = "file:node_modules/deepseek-flow";
+  pkg.dsh.profile.bundles.push("deepseek-flow");
+  await writeFile(join(profile, "package.json"), JSON.stringify(pkg));
+  await writeFile(join(profile, "cordis.patch.yml"), `
+- insert:
+    - id: flow-fixture
+      name: flow-fixture
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: flow-test
+    model: scripted
+- id: agent-preset-registry
+  name: '@deepseek-ai/dsh-agent-preset-registry'
+  config:
+    default: standard
+    selectedDefault: standard
+- id: ui-settings-general
+  name: '@deepseek-ai/dsh-client-ui-settings-general'
+  config:
+    welcomeNoticeVersion: 2026-09-28.1
+`);
+}
+
+function address(host) {
+  return new Promise((accept, reject) => {
+    let buffer = "";
+    const timeout = setTimeout(() => reject(new Error("DSH did not start")), 30000);
+    host.on("error", reject);
+    host.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`DSH exited with code ${code}`));
+    });
+    host.stderr.on("data", (data) => console.error(String(data).replace(/https?:\/\/\S+/g, "[url]")));
+    host.stdout.on("data", (data) => {
+      buffer += data;
+      const url = buffer.match(/http:\/\/127\.0\.0\.1:\d+\S*(?=\s)/)?.[0];
+      if (url) {
+        clearTimeout(timeout);
+        accept(url);
+      }
+    });
+  });
+}
+
+async function verify(page) {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(15000);
+  const clickTab = (name) => page.getByText(name, { exact: true }).first().click();
+  const action = (name) => page.locator(`[data-df-action="${name}"]`);
+  const input = page.locator("textarea,[contenteditable=true]").first();
+  const send = async (text) => {
+    await input.fill(text);
+    await page.getByRole("button", { name: "Send message", exact: true }).first().click();
+  };
+  const signal = (name) => writeFile(join(home, name), "");
+  const selected = async () => (await page.locator("[data-df-role=flow-switcher] option:checked").textContent()).trim();
+  await send("Initialize test session");
+  await page.getByText("Flow test", { exact: true }).last().waitFor();
+  await clickTab("DeepSeek Flow");
+  await action("resident-enable").click();
+  await page.waitForSelector("[data-df-action=resident-toggle][aria-checked=true]");
+  await clickTab("Chat");
+  await send("Flow integration");
+  await clickTab("DeepSeek Flow");
+  const live = page.locator(".df-livebar");
+  await live.filter({ hasText: "Checking the brief" }).waitFor();
+  assert.equal(await selected(), "DSF-Digest");
+  assert.equal(await page.locator(".df-graph__node.is-run-running").count(), 1);
+  assert.equal(await page.locator(".df-graph__edge.is-run-active").count(), 1);
+  assert.equal(await live.locator("progress").getAttribute("value"), "1");
+  await signal("draft-visible");
+  await action("show-scores").filter({ hasText: "Stable" }).waitFor();
+  assert.equal(await page.locator(".df-graph__node.is-run-done").count(), 3);
+  await signal("stable-visible");
+  await live.filter({ hasText: "Running · Verify" }).waitFor();
+  assert.equal(await selected(), "DSF-Quality Check");
+  await signal("verify-visible");
+  await action("show-scores").filter({ hasText: "Iterate" }).waitFor();
+  assert.equal(await selected(), "DSF-Digest");
+  await action("show-scores").click();
+  assert.match(await page.locator(".df-scores").innerText(), /User feedback[\s\S]*missed the deadline/);
+  await page.keyboard.press("Escape");
+  await page.locator(".df-scores").waitFor({ state: "hidden" });
+  const editor = page.locator(".df-inspector textarea").first();
+  const original = await editor.inputValue();
+  await signal("feedback-visible");
+  await live.filter({ hasText: "Checking the revised deadline" }).waitFor();
+  await action("show-versions").filter({ hasText: "r2" }).waitFor();
+  const revised = await editor.inputValue();
+  assert.match(revised, /Require the exact deadline/);
+  assert.equal(await action("save-flow").isDisabled(), true);
+  assert.equal(await action("apply-topology").count(), 0);
+  await signal("rewrite-visible");
+  await page.locator(".df-livebar.is-completed").waitFor();
+  await editor.fill(revised + "\n\nKeep the deadline.");
+  await action("show-versions").filter({ hasText: "r3" }).click();
+  const preview = page.locator(".df-versions pre").first();
+  assert.equal(await preview.textContent(), revised);
+  const menu = page.locator(".df-versions select");
+  assert.match(await menu.locator("option:checked").innerText(), /RSI/);
+  await menu.selectOption("1");
+  assert.match(await menu.locator("option:checked").innerText(), /Original/);
+  await preview.filter({ hasText: original.slice(0, 30) }).waitFor();
+  assert.equal(await preview.textContent(), original);
+  await action("restore-version").click();
+  await action("show-versions").filter({ hasText: "r4" }).waitFor();
+  assert.equal(await editor.inputValue(), original);
+  await action("show-versions").click();
+  assert.match(await preview.textContent(), /Keep the deadline/);
+  await action("restore-version").click();
+  await action("show-versions").filter({ hasText: "r5" }).waitFor();
+  assert.match(await editor.inputValue(), /Keep the deadline/);
+  await editor.press("Control+s");
+  await page.locator(".df-status").filter({ hasText: /Saved/i }).waitFor();
+  assert.match(await action("show-versions").innerText(), /r5/);
+  for (let revision = 6; revision <= 9; ++revision) {
+    await editor.fill(`# Digest revision ${revision}`);
+    await action("show-versions").filter({ hasText: `r${revision}` }).waitFor();
+  }
+  await action("show-versions").click();
+  await menu.waitFor();
+  assert.deepEqual(await menu.locator("option").evaluateAll((items) => items.map((item) => Number(item.value))), [8, 7, 6, 5, 4, 1]);
+  await menu.selectOption("1");
+  await preview.filter({ hasText: original.slice(0, 30) }).waitFor();
+  assert.equal(await preview.textContent(), original);
+  await action("restore-version").click();
+  await action("show-versions").filter({ hasText: "r10" }).waitFor();
+  assert.equal(await editor.inputValue(), original);
+  await clickTab("Chat");
+  await page.getByText("Fixture complete", { exact: true }).waitFor();
+  await input.click();
+  await input.pressSequentially("/dsf", { delay: 60 });
+  for (const name of ["dsf-digest", "dsf-quality-check", "deepseek-flow"]) {
+    await page.getByText(name, { exact: true }).first().waitFor();
+  }
+  const choice = page.getByText("dsf-quality-check", { exact: true });
+  assert.equal(await choice.count(), 1);
+  await choice.click();
+  await page.keyboard.type("Run the selected skill");
+  await page.getByRole("button", { name: "Send message", exact: true }).first().click();
+  await page.getByText(/Slash skill (loaded|missing)/).last().waitFor();
+  assert.equal(await page.getByText(/Slash skill (loaded|missing)/).last().innerText(), "Slash skill loaded");
+  await clickTab("DeepSeek Flow");
+  await page.locator("[data-df-role=flow-switcher] option:checked").filter({ hasText: "DSF-Quality Check" }).waitFor({ state: "attached" });
+  await clickTab("Chat");
+  await send("Test the routing gate");
+  await clickTab("DeepSeek Flow");
+  await live.filter({ hasText: "Running · Fix" }).waitFor();
+  assert.equal(await selected(), "DSF-Checks");
+  assert.equal(await page.locator(".df-graph__edge.is-run-active").count(), 1);
+  assert.equal(await page.locator(".df-graph__edge.is-feedback.is-run-active").count(), 0);
+  const checkFit = async () => {
+    await page.getByRole("button", { name: "Fit all", exact: true }).click();
+    await page.waitForFunction(() => {
+      const box = document.querySelector(".df-canvas").getBoundingClientRect();
+      const nodes = [...document.querySelectorAll(".df-graph__node")];
+      return nodes.length === 9 && nodes.every((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.left >= box.left && rect.right <= box.right && rect.top >= box.top && rect.bottom <= box.bottom;
+      });
+    });
+  };
+  await checkFit();
+  await signal("fix-visible");
+  await page.locator(".df-graph__edge.is-feedback.is-run-active").waitFor();
+  await page.setViewportSize({ width: 820, height: 750 });
+  await checkFit();
+  await signal("retry-visible");
+  await live.filter({ hasText: "Completed" }).waitFor();
+  await page.setViewportSize({ width: 1536, height: 870 });
+  await clickTab("Chat");
+  await page.getByText("Gate routing passed", { exact: true }).waitFor();
+  await clickTab("DeepSeek Flow");
+  await action("resident-toggle").click();
+  await page.waitForSelector("[data-df-action=resident-toggle][aria-checked=false]");
+  await action("file-menu").click();
+  const download = page.waitForEvent("download");
+  await action("export-json").click();
+  const exported = JSON.parse(await readFile(await (await download).path(), "utf8"));
+  assert.equal(exported.docRoot, undefined);
+  assert.equal(exported.sessionId, undefined);
+  assert.equal(exported.nodes.length, 9);
+  assert.equal(exported.edges.find((edge) => edge.target === "fix").sourceHandle, "false");
+  assert.match(exported.workflowContent, /Bounded feedback loops/);
+  await action("file-menu").click();
+  const fileChooser = page.waitForEvent("filechooser");
+  await action("import-json").click();
+  const copy = { ...exported, id: "imported", name: "Imported draft" };
+  await (await fileChooser).setFiles({
+    name: "flow.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(copy))
+  });
+  await page.locator("[data-df-role=flow-switcher] option:checked").filter({ hasText: "Imported draft" }).waitFor({ state: "attached" });
+  await page.getByRole("button", { name: /Apply changes/ }).first().waitFor();
+  await checkFit();
+  await action("apply-topology").click();
+  await action("confirm-apply-topology").click();
+  await page.locator(".df-status").filter({ hasText: /Checks topology reviewed|not written|was applied|failed/i })
+    .waitFor().catch(async () => assert.fail(`Review status: ${await page.locator(".df-status").innerText()}`));
+  assert.match(await page.locator(".df-status").innerText(), /Checks topology reviewed/);
+  await action("show-versions").filter({ hasText: "r1" }).waitFor();
+  const positions = await page.locator(".df-graph__node").evaluateAll((nodes) =>
+    nodes.map((node) => [node.style.left, node.style.top].join(",")));
+  assert.equal(new Set(positions).size, 9, "reviewed nodes must retain the draft layout");
+  await action("logic-validation").click();
+  const status = page.locator(".df-status");
+  await status.filter({ hasText: /Agent logic validation completed|failed/i }).waitFor();
+  assert.match(await status.innerText(), /validation completed/);
+  await page.getByText("Check evidence for dates", { exact: true }).click();
+  await page.locator(".df-inspector h3").filter({ hasText: "Facts" }).waitFor();
+  const step = page.locator(".df-inspector .df-markdown-editor");
+  const source = await step.inputValue();
+  await action("optimize-document").click();
+  await action("accept-optimization").waitFor()
+    .catch(async () => assert.fail(`Document review status: ${await status.innerText()}`));
+  assert.equal(await step.inputValue(), source, "preview must leave Markdown untouched");
+  const switcher = page.locator("[data-df-role=flow-switcher]");
+  const chooseFacts = async (id) => {
+    await switcher.selectOption(id);
+    await page.locator(".df-inspector h3").filter({ hasText: "WORKFLOW.md" }).waitFor();
+    await page.locator(".df-docitem__label").filter({ hasText: "Facts" }).click();
+    await page.locator(".df-inspector h3").filter({ hasText: "Facts" }).waitFor();
+  };
+  await chooseFacts("checks");
+  assert.equal(await action("accept-optimization").count(), 0, "same step id in a different workflow");
+  await chooseFacts("imported");
+  await action("accept-optimization").click();
+  await action("show-versions").filter({ hasText: "r2" }).waitFor();
+  assert.match(await step.inputValue(), /require dated sources/);
+  await clickTab("Chat");
+  await clickTab("DeepSeek Flow");
+  await page.locator(".df-docitem__label").filter({ hasText: "Facts" }).click();
+  await page.locator(".df-inspector h3").filter({ hasText: "Facts" }).waitFor();
+  assert.match(await step.inputValue(), /require dated sources/);
+  assert.equal(await action("accept-optimization").count(), 0, "a decided proposal should stay closed");
+  assert.deepEqual(errors, []);
+  console.log("Harness E2E passed: resident prompt, real tools, A/B/A, progress, automatic RSI rewrite, pinned history, slash invocation, Boolean gates, retry, fit, portable JSON, topology review and document assistant");
+}
+
+let host, browser;
+try {
+  await install();
+  host = launch("--no-open", "--host", "127.0.0.1", "--port", "0");
+  const url = await address(host);
+  browser = await chromium.launch({ channel: process.env.DSH_BROWSER || undefined });
+  const page = await browser.newPage({ viewport: { width: 1536, height: 870 }, locale: "en-US" });
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await verify(page);
+} finally {
+  await browser?.close();
+  if (host?.pid && host.exitCode === null && host.signalCode === null) {
+    const closed = once(host, "exit");
+    host.kill();
+    await closed;
+  }
+  if (dirname(home) === scratch) await rm(home, { recursive: true, force: true, maxRetries: 3 });
+}

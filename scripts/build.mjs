@@ -9,10 +9,12 @@ const OFFLINE_MODULES = [
   "lib/condition-gates.js",
   "lib/graph-analysis.js",
   "lib/logic-semantics.js",
+  "lib/step-prompts.js",
   "lib/topology-model.js",
   "src/client/i18n.js",
   "src/client/styles.js",
   "src/client/graph-model.js",
+  "src/client/skill-menu.js",
   "src/client/graph-canvas.js"
 ];
 const REVISION_INPUTS = [...OFFLINE_MODULES, CLIENT_ENTRY, "package.json"];
