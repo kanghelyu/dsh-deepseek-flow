@@ -75,6 +75,13 @@ test("resident prompt and creator skill carry the always-on replacement policy",
   assert.match(prompt, /only DeepSeek Flow/);
   assert.match(prompt, /flow_use/);
   assert.match(prompt, /Use flow_create\./);
+  assert.match(prompt, /Proactive skill capture/);
+  assert.match(prompt, /from now on/);
+  assert.match(prompt, /one concise offer/);
+  assert.match(prompt, /Multiple DSF skills in one Session/);
+  assert.match(prompt, /skillSwitchNotice/);
+  assert.match(prompt, /User feedback drives RSI/);
+  assert.match(prompt, /action: "feedback"/);
 
   const section = residentPromptSection("body");
   assert.equal(section.name, RESIDENT_PROMPT_SECTION);
@@ -87,8 +94,10 @@ test("resident prompt and creator skill carry the always-on replacement policy",
   assert.equal(creator.name, "skill-creator");
   assert.equal(creator.source, "deepseek-flow plugin");
   assert.match(creator.description, /Replaced by DeepSeek Flow/);
+  assert.match(creator.description, /repeated, corrected, or fixed multi-step workflow/);
   assert.match(creator.content, /replaced by DeepSeek Flow/);
   assert.match(creator.content, /flow_create/);
+  assert.match(creator.content, /action: "feedback"/);
   assert.match(creator.content, /body/);
 });
 

@@ -16,6 +16,7 @@ function createHost(root) {
     assistRuns: new Map(),
     assistResults: new Map(),
     agentFinalizeRequests: new Map(),
+    agentKnownActiveFlows: new Map(),
     assistResultTtlMs: null,
     assistantTimeoutMs: 10_000
   };

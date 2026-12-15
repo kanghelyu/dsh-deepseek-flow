@@ -107,6 +107,62 @@ test("RSI decisions iterate, confirm, stabilize, and restart on a new revision",
   assert.match(rsiDecisionInstruction("iterate", config), /make it shorter and clearer/);
 });
 
+test("user feedback is recorded as a failed evaluation and always forces iterate", () => {
+  const state = normalizeRsiState(null);
+  const config = { target: 0.2, window: 2 };
+  const passing = (now) => recordRsiEvaluation(state, {
+    flowId: "flow-1", revision: 1, passed: true, loss: 0, now, config
+  });
+  passing(1);
+  const stable = passing(2);
+  assert.equal(stable.decision, "stabilize");
+
+  const rejected = recordRsiEvaluation(state, {
+    flowId: "flow-1",
+    revision: 1,
+    passed: true,
+    loss: 0,
+    note: "looks fine numerically",
+    feedback: "The report missed the top risks.",
+    source: "user_feedback",
+    now: 3,
+    config
+  });
+  assert.equal(rejected.decision, "iterate");
+  assert.equal(rejected.entry.passed, false);
+  assert.equal(rejected.entry.loss, 0);
+  assert.equal(rejected.entry.source, "user_feedback");
+  assert.equal(rejected.entry.feedback, "The report missed the top risks.");
+  assert.equal(rejected.entry.note, "looks fine numerically");
+  assert.equal(rejected.summary.streak, 0);
+  assert.equal(rejected.summary.stable, false);
+  assert.match(rsiDecisionInstruction("iterate", config, { source: "user_feedback" }), /user's feedback/);
+  assert.match(rsiDecisionInstruction("iterate", config, { source: "user_feedback" }), /directly address/);
+
+  // Feedback without an explicit loss defaults to 1 and note falls back to the feedback text.
+  const defaulted = recordRsiEvaluation(state, {
+    flowId: "flow-1", revision: 1, feedback: "Not usable yet.", source: "user_feedback", now: 4, config
+  });
+  assert.equal(defaulted.entry.loss, 1);
+  assert.equal(defaulted.entry.note, "Not usable yet.");
+  assert.equal(defaulted.decision, "iterate");
+
+  const normalized = normalizeRsiState({
+    flows: {
+      "flow-1": {
+        evaluations: [{
+          at: 5, revision: 1, loss: 0, passed: true, source: "user_feedback",
+          feedback: "Rejected by the user."
+        }]
+      }
+    }
+  });
+  const entry = normalized.flows["flow-1"].evaluations[0];
+  assert.equal(entry.passed, false);
+  assert.equal(entry.source, "user_feedback");
+  assert.equal(entry.feedback, "Rejected by the user.");
+});
+
 test("RSI history is capped and malformed persisted entries are discarded", () => {
   const state = normalizeRsiState(null);
   for (let index = 0; index < 60; index += 1) {
@@ -205,7 +261,7 @@ test("flow_rsi tool records loss decisions and flow_read exposes RSI state", asy
   );
   await assert.rejects(
     () => tools.get("flow_rsi").execute({ action: "bogus", passed: true, loss: 0 }, exec),
-    /record or reset/
+    /record, feedback or reset/
   );
 
   const failed = await tools.get("flow_rsi").execute({ passed: false, loss: 0.6, note: "failed gates" }, exec);
@@ -225,6 +281,33 @@ test("flow_rsi tool records loss decisions and flow_read exposes RSI state", asy
   assert.equal(readAfter.rsiState.evaluations, 3);
   assert.equal(readAfter.rsiState.stable, true);
   assert.equal(readAfter.rsiState.latest.loss, 0.05);
+
+  await assert.rejects(
+    () => tools.get("flow_rsi").execute({ action: "feedback", loss: 0 }, exec),
+    /requires non-empty feedback/
+  );
+  await assert.rejects(
+    () => tools.get("flow_rsi").execute({ action: "feedback", feedback: "bad", loss: -1 }, exec),
+    /feedback loss must be numeric >= 0/
+  );
+  const feedback = await tools.get("flow_rsi").execute({
+    action: "feedback",
+    feedback: "The action list missed the owner column.",
+    loss: 0,
+    note: "user rejected the result"
+  }, exec);
+  assert.equal(feedback.decision, "iterate");
+  assert.equal(feedback.action, "feedback");
+  assert.equal(feedback.evaluation.passed, false);
+  assert.equal(feedback.evaluation.source, "user_feedback");
+  assert.equal(feedback.evaluation.feedback, "The action list missed the owner column.");
+  assert.equal(feedback.evaluation.loss, 0);
+  assert.equal(feedback.summary.streak, 0);
+  assert.equal(feedback.summary.stable, false);
+  assert.match(feedback.next, /user's feedback/);
+  const withFeedback = await tools.get("flow_read").execute({ id: created.id }, exec);
+  assert.equal(withFeedback.rsiState.evaluations, 4);
+  assert.equal(withFeedback.rsiState.latest.source, "user_feedback");
 
   const reset = await tools.get("flow_rsi").execute({ action: "reset" }, exec);
   assert.equal(reset.cleared, true);

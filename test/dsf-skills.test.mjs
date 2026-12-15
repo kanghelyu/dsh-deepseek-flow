@@ -6,6 +6,7 @@ import test from "node:test";
 import { DflowStore } from "../lib/dflow-store.js";
 import {
   buildDsfSkillCatalog,
+  dsfSkillDescription,
   dsfSkillSlug,
   ensureDsfDisplayName,
   normalizeDsfSlug
@@ -60,6 +61,18 @@ test("DSF naming forces a DSF- display name and a lowercase dsf- technical id", 
   assert.match(catalog.get("flow-a").skillName, /^dsf-video-creator-/);
 });
 
+test("DSF skill descriptions keep the trigger suffix within the catalog description budget", () => {
+  const identity = { displayName: "DSF-Long Notes", skillName: "dsf-long-notes" };
+  const description = dsfSkillDescription({ language: "en", description: "x".repeat(500) }, identity);
+  assert.ok(description.length <= 400);
+  assert.match(description, /^DSF-Long Notes — /);
+  assert.match(description, /wants a repeatable version of this workflow\.$/);
+
+  const zh = dsfSkillDescription({ language: "zh", description: "长".repeat(500) }, identity);
+  assert.ok(zh.length <= 400);
+  assert.match(zh, /希望复用重复流程时使用。$/);
+});
+
 test("flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list/read", async () => {
   const root = await mkdtemp(join(tmpdir(), "dflow-dsf-create-"));
   const host = createHost(root);
@@ -79,10 +92,13 @@ test("flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list
 
   const skill = await readFile(created.skillPath, "utf8");
   assert.match(skill, /^---\nname: dsf-video-creator\n/m);
-  assert.match(skill, /description: "DSF-Video Creator — Plan, record, and publish a short product video\."/);
+  assert.match(skill, /description: "DSF-Video Creator — Plan, record, and publish a short product video\. Use when the user asks for this task, invokes dsf-video-creator or DSF-Video Creator, or wants a repeatable version of this workflow\."/);
   assert.match(skill, /flow_use\(\{"skill": "dsf-video-creator"\}\)/);
   assert.match(skill, /DeepSeek Flow interface/);
   assert.match(skill, /\| # \| Step \| Kind \| Markdown document \|/);
+  assert.match(skill, /## Multiple DSF skills in one Session/);
+  assert.match(skill, /skillSwitchNotice/);
+  assert.match(skill, /action: "feedback"/);
 
   const read = await tools.get("flow_read").execute({ id: created.id }, exec);
   assert.equal(read.skillName, "dsf-video-creator");
@@ -98,6 +114,7 @@ test("flow_create produces a DSF skill, SKILL.md mapping, and DSF fields in list
   const listed = await tools.get("flow_list").execute({}, exec);
   assert.equal(listed.flows.find((flow) => flow.id === created.id).skillName, "dsf-video-creator");
   assert.equal(listed.flows.find((flow) => flow.id === created.id).skillDisplayName, "DSF-Video Creator");
+  assert.equal(listed.activeFlowNotice, undefined);
 
   const second = await tools.get("flow_create").execute({
     name: "Video Creator",
@@ -126,11 +143,15 @@ test("flow_use resolves a DSF skill, imports it, activates it, and lets flow_pro
   const used = await tools.get("flow_use").execute({ skill: "DSF-Release Notes" }, otherExec);
   assert.equal(used.ok, true);
   assert.equal(used.activeFlowId, created.id);
+  assert.equal(used.previousFlowId, null);
+  assert.equal(used.switched, false);
+  assert.equal(used.skillSwitchNotice, undefined);
   assert.equal(used.skillName, "dsf-release-notes");
   assert.equal(used.imported, true);
   assert.equal((await host.store.session("session-other")).activeFlowId, created.id);
   assert.ok(await host.store.listFlow("session-other", created.id));
   assert.ok(used.steps.length > 0);
+  assert.equal((await tools.get("flow_list").execute({}, otherExec)).activeFlowNotice, undefined);
 
   const byTechnical = await tools.get("flow_use").execute({ skill: "dsf-release-notes" }, otherExec);
   assert.equal(byTechnical.activeFlowId, created.id);
@@ -226,7 +247,7 @@ test("DSF sync backfills SKILL.md for legacy flows and registers their DSF ident
 
   const skill = await readFile(created.skillPath, "utf8");
   assert.match(skill, /^---\nname: dsf-legacy-notes\n/m);
-  assert.match(skill, /description: "DSF-Legacy Notes — Legacy flow saved before DSF naming existed\."/);
+  assert.match(skill, /description: "DSF-Legacy Notes — Legacy flow saved before DSF naming existed\. Use when the user asks for this task, invokes dsf-legacy-notes or DSF-Legacy Notes, or wants a repeatable version of this workflow\."/);
   assert.equal(registered.get("dsf-legacy-notes")?.metadata?.flowId, created.id);
   assert.match(registered.get("dsf-legacy-notes").content, /DSF-Legacy Notes/);
 });
@@ -260,4 +281,47 @@ test("remote list, history and revisions expose derived DSF identity for legacy 
     assert.equal(entry.skillName, "dsf-legacy-api");
     assert.equal(entry.skillDisplayName, "DSF-Legacy API");
   }
+});
+
+test("flow_use switches the Studio graph when a Session moves between two DSF skills", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dflow-dsf-switch-"));
+  const host = createHost(root);
+  const tools = registeredTools(host);
+  const exec = execFor("session-multi");
+
+  const notes = await tools.get("flow_create").execute({
+    name: "Release Notes",
+    description: "Turn merged changes into release notes.",
+    skill_slug: "release-notes",
+    language: "en"
+  }, exec);
+  const video = await tools.get("flow_create").execute({
+    name: "Video Creator",
+    description: "Plan and publish a short video.",
+    skill_slug: "video-creator",
+    language: "en"
+  }, exec);
+  assert.equal((await host.store.session("session-multi")).activeFlowId, video.id);
+
+  const switched = await tools.get("flow_use").execute({ skill: "dsf-release-notes" }, exec);
+  assert.equal(switched.activeFlowId, notes.id);
+  assert.equal(switched.previousFlowId, video.id);
+  assert.equal(switched.switched, true);
+  assert.match(switched.skillSwitchNotice, /switched the active workflow/);
+  assert.match(switched.skillSwitchNotice, /DSF-Release Notes/);
+  assert.equal(switched.activeFlowNotice, undefined);
+  assert.equal((await tools.get("flow_list").execute({}, exec)).activeFlowNotice, undefined);
+
+  const again = await tools.get("flow_use").execute({ skill: "DSF-Release Notes" }, exec);
+  assert.equal(again.activeFlowId, notes.id);
+  assert.equal(again.previousFlowId, notes.id);
+  assert.equal(again.switched, false);
+  assert.equal(again.skillSwitchNotice, undefined);
+
+  const back = await tools.get("flow_use").execute({ skill: "dsf-video-creator" }, exec);
+  assert.equal(back.activeFlowId, video.id);
+  assert.equal(back.previousFlowId, notes.id);
+  assert.equal(back.switched, true);
+  assert.match(back.skillSwitchNotice, /DSF-Video Creator/);
+  assert.equal((await host.store.session("session-multi")).activeFlowId, video.id);
 });

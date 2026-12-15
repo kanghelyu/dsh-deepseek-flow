@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.7.1 (DSF Skills, resident Skill mode, benchmark-gate prompts, built-in RSI, live step tracking, cross-session historical workflow dropdown, persistent active workflow, independent copy-on-switch, and full reboot survival).
+> Version: 0.8.0 (DSF Skills, proactive resident Skill mode, multi-Skill sessions, feedback-driven RSI, benchmark-gate prompts, live step tracking, cross-session historical workflow dropdown, persistent active workflow, independent copy-on-switch, and full reboot survival).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---
@@ -82,6 +82,8 @@ After a run, the current Session calls `flow_rsi` with the measured `loss` (fini
 
 RSI history lives in `deepseek-flow/ui-state/rsi-<session>.json` and is keyed to the flow revision, so a full rewrite via `flow_put` starts a fresh stability streak. `flow_read` returns `rsi` and `rsiState`. `flow_rsi` never edits or executes steps.
 
+**User feedback is a benchmark failure.** When the user says the result is not good enough, call `flow_rsi` with `action: "feedback"`, the feedback text, and an optional loss (default `1`). The evaluation is stored with `source: "user_feedback"`, `passed: false`, breaks the stability streak, and always returns `iterate` so the workflow is rewritten and re-run.
+
 ## 4.7 DSF Skills and resident mode
 
 Every workflow created by DeepSeek Flow is also a real DSH Skill:
@@ -91,12 +93,18 @@ Every workflow created by DeepSeek Flow is also a real DSH Skill:
 - **Generated `SKILL.md`**: calls `flow_use` first, then maps every workflow step to its own `STEP.md` document. The workflow's master `WORKFLOW.md` stays the order and gate contract.
 - **Invocation**: select it from the `/` menu or call `flow_use` with the display name, technical name, flow id, or slug. It activates the matching workflow so the diagram and live step tracking follow.
 
+Descriptions include explicit trigger context (task, technical/display names, repeatable workflows) and preserve that trigger suffix inside the catalog's 400-character budget.
+
+**Several DSF Skills in one Session.** Each newly invoked DSF Skill calls `flow_use` again; Studio's active pointer and diagram switch to that Skill. The response returns `previousFlowId`, `switched: true`, and `skillSwitchNotice`; discard the old workflow's step docs and read the new ones. Calling the same skill again is quiet, and agent activations do not trigger the Studio-switch notice later. If multiple flows must be reported, pass each flow's `flow_id` explicitly to `flow_progress`/`flow_rsi`.
+
 The first time you open Studio, a dialog asks whether DeepSeek Flow should become your **resident Skill**. The same choice is always available from the toolbar switch (`Resident Skill · On/Off`).
 
 While resident mode is on:
 
 - DeepSeek Flow is always active without a slash command or an explicit skill load: its full instructions and exclusive skill-creation policy are injected into every model step as the `deepseek-flow:resident` system-prompt section.
 - The `skill-creator` name is taken over by DeepSeek Flow and redirects to `flow_create` / `flow_put` / `flow_use`. All requests to create, design, edit, improve, or package a skill go through DeepSeek Flow.
+- **Proactive skill capture.** The Agent watches for repeatable work — the same task repeated, recurring corrections/preferences, fixed multi-step procedures/checklists, reusable templates/reference files/scripts, or “from now on / every time” signals — and checks `flow_list` for a matching DSF Skill before either updating it via `flow_put` or creating one via `flow_create` after a brief statement. Weaker signals get one concise offer. One-off tasks, live data from an external service/MCP connector, and universal personal/project preferences are not turned into Skills.
+- **User feedback drives RSI.** Negative user feedback is recorded immediately with `flow_rsi` `action: "feedback"` rather than waiting for an explicit benchmark run.
 - The choice is stored in `<DSH_HOME>/deepseek-flow/settings.json`. Turning resident mode off removes both the prompt section and the `skill-creator` alias.
 - If a project-level skill named `skill-creator` exists, the resident policy still instructs the Agent to ignore it and use DeepSeek Flow only.
 

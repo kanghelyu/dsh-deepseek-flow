@@ -2,6 +2,22 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.8.0] - 2026-12-15
+
+### Added
+
+- **Multi-Skill sessions.** Invoking another DSF Skill in the same Session now switches the active workflow and Studio graph to that Skill. `flow_use` returns `previousFlowId`, `switched` and a dedicated `skillSwitchNotice` that tells the Agent to discard the previous workflow's step docs and read the new ones. Agent-driven activation is marked as seen, so later `flow_list`/`flow_read` calls stay quiet; Studio switches still return the one-shot `activeFlowNotice`. `flow_create` also marks its newly active workflow as seen.
+- **Proactive skill capture in resident mode.** The resident policy now detects repeatable work — recurring tasks or corrections, fixed multi-step procedures, reusable templates/reference/scripts, and “from now on / every time” signals — and routes it through DeepSeek Flow without waiting for an explicit “make it a skill” request. Strong signals create or update a DSF Skill via `flow_list`/`flow_create`/`flow_put`; weaker signals get one concise offer. One-off tasks, live external/MCP data, and universal preferences are excluded.
+- **Feedback-driven RSI.** `flow_rsi` accepts `action: "feedback"` with a required `feedback` string and optional `loss` (default `1`). Such evaluations persist `source: "user_feedback"` and the feedback text, force `passed: false`, break the stability streak, and always return `iterate` with a rewrite instruction that directly addresses the user's feedback.
+- **Trigger-aware DSF Skill descriptions.** Generated SKILL.md descriptions now tell DSH when to trigger the Skill (including explicit `dsf-*`/`DSF-*` names and repeatable workflows); the trigger suffix is preserved inside the 400-character catalog budget even for long descriptions.
+
+### Changed
+
+- Bundled `deepseek-flow` Skill rewritten concisely with proactive skill capture, multi-Skill session switching, and feedback RSI rules.
+- Generated DSF Skill bodies now include multi-Skill and feedback-RSI guidance; `whenToUse` mentions repeatable/corrected workflows.
+- Test suite extended to 137 tests.
+- Restart the Host after upgrading because Host prompt, tool, and Skill-generation code changed.
+
 ## [0.7.1] - 2026-12-15
 
 ### Changed

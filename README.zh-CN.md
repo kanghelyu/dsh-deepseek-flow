@@ -41,10 +41,10 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 - **I/O 与内存防护**——文档内容不变不写盘（自动保存不再反复磨损 SSD）、AI 历史与草稿分文件存储、轮询单条查询且有失败/时长双重上限、后台轮询全部可取消不泄漏、子代理默认 10 分钟超时兜底。
 - **自动创建工作流与内置 RSI**——用户提出明确需求时，内置 Skill 直接调用 `flow_create`，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环。
 - **基准门（Benchmark Gate）提示词**——生成的文档与步骤提示只保留入口**路由门**、可验证的**基准门**和 RSI 契约；方法、工具和过程交给执行 Agent 自行决定。
-- **全量重写的 RSI**——`flow_rsi` 记录每次运行的 loss 并返回 `iterate`（通过 `flow_put` 全量重写得更短，禁止追加经验）、`confirm`（保持并复评）或 `stabilize`（停止改动，直到输入、材料或环境变化）。稳定需要同一版本连续多次通过评估。
+- **全量重写的 RSI**——`flow_rsi` 记录每次运行的 loss 并返回 `iterate`（通过 `flow_put` 全量重写得更短，禁止追加经验）、`confirm`（保持并复评）或 `stabilize`（停止改动，直到输入、材料或环境变化）。稳定需要同一版本连续多次通过评估；`action: "feedback"` 可把用户直接反馈记为一次失败评估并强制 `iterate`。
 - **内置 Agent Skill**——随插件安装，说明全部工作流工具，包含紧凑的路由门/基准门契约与 RSI 规则，并提供可直接执行的 IF/ELSE 与布尔门示例。
-- **DSF Skill**——每份工作流同时是一个真正可调用的 DSH Skill：展示名以 `DSF-` 开头（例如 `DSF-Video Creator`），技术名是 `dsf-*` 小写短横线形式（`dsf-video-creator`）。生成的 `SKILL.md` 会把每个步骤映射到该步骤自己的 Markdown 文档；在 `/` 菜单和 `flow_use` 中都能看到。
-- **常驻 Skill 开关**——第一次打开 Studio 时会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后，它的策略会注入每个模型步骤，并接管 `skill-creator` 这个名字，所有创建、修改技能的工作都直接交给 DeepSeek Flow，不再需要斜杠调用；之后可随时在 Studio 工具栏开关。
+- **DSF Skill**——每份工作流同时是一个真正可调用的 DSH Skill：展示名以 `DSF-` 开头（例如 `DSF-Video Creator`），技术名是 `dsf-*` 小写短横线形式（`dsf-video-creator`）。生成的 `SKILL.md` 会把每个步骤映射到该步骤自己的 Markdown 文档，并带有明确的触发场景；在 `/` 菜单和 `flow_use` 中都能看到。同一个 Session 可以切换使用多个 DSF Skill，每次引用新 Skill 都会切换当前工作流与流程图。
+- **常驻 Skill 开关**——第一次打开 Studio 时会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后，它的策略会注入每个模型步骤，并接管 `skill-creator` 这个名字，所有创建、修改技能的工作都直接交给 DeepSeek Flow，不再需要斜杠调用；常驻模式还会主动识别重复任务、反复纠正和固定多步骤流程并沉淀为 DSF Skill，不再等用户说“做成 skill”；一次性任务、外部实时连接数据和通用偏好不会被沉淀。之后可随时在 Studio 工具栏开关。
 
 ## 快速开始
 
@@ -92,9 +92,9 @@ my-workflow/
 | --- | --- |
 | `flow_create` | 创建任意 skill 或多步骤工作流，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环；接受可选的 `language`、`rsi`（`benchmark`、`metric`、`loss`、`target`、`window`）和 `skill_slug`（`dsf-*` 技术名）。 |
 | `flow_list` / `flow_read` | 查找工作流，读取总控文档、步骤文档、revision、拓扑、逻辑契约、RSI 配置和 `rsiState` 摘要，以及 DSF Skill 元数据（`skillName`、`skillDisplayName`、`skillPath`）；两者都会返回当前激活的 `activeFlowId`，若用户刚在 Studio 切换了工作流，还会附带一次性 `activeFlowNotice`——Agent 应改用切换后的工作流并忽略早期关于运行其他工作流的指令；无通知则保持对话连续性。 |
-| `flow_use` | 通过 `DSF-*` 展示名、`dsf-*` 技术名、flow id 或 slug 激活 DSF Skill；需要时先导入当前 Session，再设为激活并返回完整工作流和 skill 元数据，流程图与实时步骤追踪会同步跟随。 |
+| `flow_use` | 通过 `DSF-*` 展示名、`dsf-*` 技术名、flow id 或 slug 激活 DSF Skill；需要时先导入当前 Session，再设为激活并返回完整工作流和 skill 元数据，流程图与实时步骤追踪会同步跟随。当前激活工作流改变时返回 `previousFlowId`、`switched: true` 与 `skillSwitchNotice`；Agent 触发的激活不会在后续 `flow_list`/`flow_read` 中再次冒充 Studio 切换通知。 |
 | `flow_put` | 导入或原子更新完整 flow 定义（含 RSI 配置）；调用成功即代表已经持久化，同时重写 `SKILL.md`。 |
-| `flow_rsi` | 记录运行后的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `iterate` / `confirm` / `stabilize` 及下一步指令；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
+| `flow_rsi` | 记录运行后的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `iterate` / `confirm` / `stabilize` 及下一步指令；`action: "feedback"` 记录用户反馈（必填 `feedback`，可选 `loss` 默认 `1`），保存为 `source: "user_feedback"`，强制失败并始终返回 `iterate`；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
 | `flow_evaluate` | 根据上游值计算布尔门，不运行任何 Agent 步骤。 |
 | `flow_progress` | 上报当前工作流的实时步骤进度：`step_id` + `running`/`done`/`failed`/`skipped` 点亮单个节点；省略 `step_id` 并传 `completed`/`cancelled`/`failed` 结束整次运行；`reset` 清除进度覆盖层。 |
 | `flow_finalize_canvas` | Agent 直接改文件后，排队触发 Studio 的不可见确定性定稿动作，跳过主 Session 重复审核。 |
@@ -104,13 +104,17 @@ Harness 的 `skills` 服务就绪后，插件会响应式注册 Skill。包内 `
 
 ## DSF Skill 与常驻模式
 
-DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill。展示名一律以 `DSF-` 开头；DSH 的技术名是小写短横线形式（`DSF-Video Creator` → `dsf-video-creator`，也可用 `skill_slug` 指定）。生成的 `SKILL.md` 会先要求调用 `flow_use`，再把各个步骤映射到各自的 `STEP.md` 文档。执行 DSF Skill 时会激活对应工作流，因此在 Studio 里能看到匹配的流程图与实时 `flow_progress` 效果。
+DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill。展示名一律以 `DSF-` 开头；DSH 的技术名是小写短横线形式（`DSF-Video Creator` → `dsf-video-creator`，也可用 `skill_slug` 指定）。生成的 `SKILL.md` 会先要求调用 `flow_use`，再把各个步骤映射到各自的 `STEP.md` 文档。描述中会写明具体触发场景，让 DSH 在匹配任务和可复用流程上优先选中它。
+
+同一个 Session 可以先后使用多个 DSF Skill：每次引用新 Skill 都再次调用 `flow_use`，Studio 流程图会切到该 Skill 的工作流，`skillSwitchNotice` 会要求 Agent 丢弃上一份工作流的步骤文档、改读新流程的文档。重复调用同一 Skill 不会切换；用户在 Studio 里的手动切换仍通过 `flow_list`/`flow_read` 的一次性 `activeFlowNotice` 通知。
 
 第一次打开 DeepSeek Flow 标签时，常驻提示会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后：
 
 - DeepSeek Flow 的完整说明和「技能创建只走 DeepSeek Flow」的策略会被注入每个模型步骤（`deepseek-flow:resident` system prompt 段落），无需斜杠命令或显式加载；
 - 运行时 `skill-creator` 这个名字由 DeepSeek Flow 接管，并重定向到 `flow_create` / `flow_put` / `flow_use`；
-- 内置 `deepseek-flow` Skill 与所有 `dsf-*` Skill 仍照常在技能目录中可用。
+- 内置 `deepseek-flow` Skill 与所有 `dsf-*` Skill 仍照常在技能目录中可用；
+- **主动沉淀 Skill**：遇到重复任务/纠正、固定多步骤流程/清单、可复用模板/参考资料/脚本，或「以后都这样 / 每次按这个流程」之类信号时，不等用户明说也会复用、更新或新建 DSF Skill——强信号先简短说明再用 `flow_create` 创建，弱信号只礼貌提议一次；一次性任务、外部实时服务/MCP 数据、通用个人偏好不会被沉淀；
+- **用户反馈驱动 RSI**：用户表示效果不好时立即调用 `flow_rsi` 的 `action: "feedback"`，强制失败并进入全量重写的 `iterate` 循环。
 
 选择保存在全局的 `<DSH_HOME>/deepseek-flow/settings.json`，之后可随时通过 Studio 工具栏（`常驻 Skill · 已开启/已关闭`）切换。关闭后会同时移除提示段落和 `skill-creator` 别名。DSH 中项目级技能文件若也叫 `skill-creator`，优先级会高于运行时注册，因此常驻策略会明确要求 Agent 在常驻模式开启时忽略它。
 
@@ -215,7 +219,7 @@ DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变
 - **基准门**——可验证的硬性门槛，定义“什么叫做得好”；每条门槛都需要可验证证据；
 - **RSI 契约**——`benchmark`、`metric`、`loss`、`target`、`window`（默认 `1 - pass rate`、target `0`、window `2`；越低越好）。
 
-领域标准 loss 包括 `1 - pass rate`、`1 - accuracy/F1`、`1 - recall@k/Precision@k`、`1 - test pass rate`、`1 - nDCG@k/MRR`、`1 - rubric pass rate`。每次运行后由当前 Session 调用 `flow_rsi` 记录实测 `loss` 与布尔 `passed`：
+领域标准 loss 包括 `1 - pass rate`、`1 - accuracy/F1`、`1 - recall@k/Precision@k`、`1 - test pass rate`、`1 - nDCG@k/MRR`、`1 - rubric pass rate`。每次运行后由当前 Session 调用 `flow_rsi` 记录实测 `loss` 与布尔 `passed`；若用户表示结果不好，也会调用 `flow_rsi` 的 `action: "feedback"` 并附上用户反馈与可选 loss（默认 `1`），保存为 `source: "user_feedback"`、打断稳定性计数、始终返回 `iterate`：
 
 - **iterate**——用 `flow_put` 全量重写整个工作流（更新所有受影响的文档，更短更清晰），禁止追加经验、日志或提示；
 - **confirm**——保持文档不变，再次评估并记录；
