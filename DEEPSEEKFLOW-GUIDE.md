@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.8.0 (DSF Skills, proactive resident Skill mode, multi-Skill sessions, feedback-driven RSI, benchmark-gate prompts, live step tracking, cross-session historical workflow dropdown, persistent active workflow, independent copy-on-switch, and full reboot survival).
+> Version: 0.9.0 (Markdown-driven live Studio execution, recoverable version history and restore, automatic RSI rewrites, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---

@@ -1,7 +1,7 @@
 {
   "name": "deepseek-flow",
-  "version": "0.8.0",
-  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with DSF-* Skills, proactive resident skill mode, multi-Skill sessions, feedback-driven RSI, executable Boolean gate semantics, and live step tracking.",
+  "version": "0.9.0",
+  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with DSF-* Skills, live Studio run progress, recoverable version history, automatic RSI rewrites, executable Boolean gates, and an optional resident Skill mode.",
   "license": "MIT",
   "repository": {
     "type": "git",

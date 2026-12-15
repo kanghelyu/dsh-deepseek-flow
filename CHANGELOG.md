@@ -2,6 +2,25 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.9.0] - 2026-12-15
+
+### Added
+
+- **Markdown drives live Studio execution.** `flow_read` returns a single step's document on demand (`step_id`), or the full review set, or the editable `flow` with `view: "edit"`. `flow_put` saves and activates the rewritten workflow in one step, so Studio switches to RSI rewrites without a Save/Apply click. New Sessions inherit the latest rewrite or restore and its history; existing Session copies stay independent.
+- **Version history and restore.** Studio keeps the original workflow plus the five most recent past revisions separate from the current version, and previews the master and step documents before restore. Restoring creates a new active revision and keeps the one it replaced, so a restore can itself be undone. Older flows without snapshots retain the earliest recoverable copy from upgrade. Switching workflows across Sessions copies retained history into an independent workspace.
+- **Recoverable save transactions.** Saving stages all document writes together and replaces files atomically, with rollback attempts on I/O errors. If the same document changed both on disk and in Studio, the editor requires a reload and merge while preserving unrelated file changes. (Process or power-failure recovery is not guaranteed.)
+- **File menu and portable JSON.** Import, export, and delete are grouped under **File**. Exported JSON carries Markdown and relative document paths while omitting local workspace paths, session identifiers, and revision tokens; import opens a canvas draft for review.
+- **RSI visibility.** Open **RSI** to review the five most recent evaluations, including user feedback, loss, and the current revision's consecutive passing streak. Live progress counts reported outcomes, lights connections as targets are reached, and keeps final state until reset, a new run, or a new revision; unfinished runs idle for 30 minutes appear cancelled.
+- **Harness end-to-end coverage.** `pnpm test:harness` runs a real DeepSeek Harness host with a scripted local model adapter, exercising tool calls, slash invocation, workflow switching, progress, routing gates, retries, history restore, RSI rewrites, JSON round-trips, Session topology review, and document assistance without an API key. Assisted review adapts to both current and legacy subagent APIs.
+
+### Changed
+
+- Generated instructions and the resident policy are written in concise English while user-authored content is preserved; the interface follows the Harness locale. `flow_create` still records `language` as presentation metadata.
+- The bundled `deepseek-flow` Skill and per-step tool contract now load step documents on demand. Progress reports include `flow_id` and `expected_revision`, and a `running` report returns the step's current `STEP.md` in `step.content`.
+- `flow_list` and `flow_read` also report importable `availableSkills`; skill-menu and runtime skill registration were updated for current Harness.
+- Test suite extended to 159 tests; offline build and package checks run with `pnpm check`.
+- Restart the Host after upgrading because Host prompt, tool, tool-contract, and Skill-generation code changed.
+
 ## [0.8.0] - 2026-12-15
 
 ### Added
