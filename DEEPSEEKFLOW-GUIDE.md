@@ -18,6 +18,8 @@ It handles **editing the flow + syncing documents + AI review/optimization + pro
 
 ## 2. Install (one command)
 
+> **Do not install this plugin from npm.** The npm registry only hosts an old version (`0.4.0`) and must not be used. Use the GitHub source command below, or a release/local tarball.
+
 ```bash
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 ```

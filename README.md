@@ -7,7 +7,6 @@
 <p align="center"><a href="https://deepseekflow.kanghelyu.org/">🌐 Official website — deepseekflow.kanghelyu.org</a></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/deepseek-flow"><img alt="npm version" src="https://img.shields.io/npm/v/deepseek-flow?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;color=CB3837"></a>
   <a href="https://github.com/kanghelyu/dsh-deepseek-flow/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/kanghelyu/dsh-deepseek-flow?style=flat-square&amp;logo=github&amp;label=release"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="DeepSeek Harness Web plugin" src="https://img.shields.io/badge/DeepSeek_Harness-Web_Plugin-4F46E5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
@@ -47,6 +46,9 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 - **Resident Skill switch** — on the first Studio visit, choose whether DeepSeek Flow becomes the resident Skill. When enabled, its policy is injected into every model step and the `skill-creator` name is taken over by DeepSeek Flow, so creating or editing any skill goes through DeepSeek Flow without a slash command. Proactive capture turns repeatable work, recurring corrections, and fixed multi-step procedures into DSF Skills without waiting for “make it a skill”; one-off tasks, live connector data, and universal preferences are not captured. Toggle it from the Studio toolbar at any time.
 
 ## Quick start
+
+> [!WARNING]
+> **Do not install DeepSeek Flow from npm.** The npm registry only hosts an old version (`0.4.0`) of this plugin and must not be used. Install from the GitHub source below, or from a release/local tarball.
 
 Install from GitHub into the Web profile:
 
@@ -240,9 +242,9 @@ dsh plugin --profile web add "link:$PWD"
 Useful checks:
 
 ```bash
-npm test
-npm run build
-npm run smoke
+pnpm test
+pnpm run build
+pnpm run smoke
 ```
 
 If an older local Harness installation is missing linked dependencies, stop `dsh web` before running:
@@ -274,7 +276,7 @@ Quality safeguards include automated contract and behavior tests covering graph 
 ## Troubleshooting
 
 - **The tab does not appear:** verify the plugin with `dsh web --dump-config`, then restart the Web profile.
-- **The UI looks stale:** rebuild with `npm run build`, restart when Host code changed, and hard-refresh the browser.
+- **The UI looks stale:** rebuild with `pnpm run build`, restart when Host code changed, and hard-refresh the browser.
 - **New `/api/dflow/*` endpoints return 404 and the history dropdown stays empty:** the Typert route table is snapshotted when the `dsh web` process starts. After a Host upgrade that adds remote methods (e.g. `allFlows`, `activate`), you must **fully restart the Web profile** — kill the process and start it again, not just a browser hard-refresh. Verify with `curl -X POST http://127.0.0.1:3080/api/dflow/allFlows -H 'Content-Type: application/json' -d '{"args":{}}'` (expect `200`).
 - **AI actions report no provider:** select a working model in the Session or in the assistant menu.
 - **Whole-workflow optimization is rejected:** one or more documents changed while the Agent was working, or the Agent did not return every required document. Retry from the latest files.

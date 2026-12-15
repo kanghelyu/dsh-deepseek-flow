@@ -7,7 +7,6 @@
 <p align="center"><a href="https://deepseekflow.kanghelyu.org/">🌐 官方网站 — deepseekflow.kanghelyu.org</a></p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/deepseek-flow"><img alt="npm 版本" src="https://img.shields.io/npm/v/deepseek-flow?style=flat-square&amp;logo=npm&amp;logoColor=white&amp;color=CB3837"></a>
   <a href="https://github.com/kanghelyu/dsh-deepseek-flow/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/kanghelyu/dsh-deepseek-flow?style=flat-square&amp;logo=github&amp;label=release"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="DeepSeek Harness Web 插件" src="https://img.shields.io/badge/DeepSeek_Harness-Web_Plugin-4F46E5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
@@ -47,6 +46,9 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 - **常驻 Skill 开关**——第一次打开 Studio 时会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后，它的策略会注入每个模型步骤，并接管 `skill-creator` 这个名字，所有创建、修改技能的工作都直接交给 DeepSeek Flow，不再需要斜杠调用；常驻模式还会主动识别重复任务、反复纠正和固定多步骤流程并沉淀为 DSF Skill，不再等用户说“做成 skill”；一次性任务、外部实时连接数据和通用偏好不会被沉淀。之后可随时在 Studio 工具栏开关。
 
 ## 快速开始
+
+> [!WARNING]
+> **请勿通过 npm 安装 DeepSeek Flow。** npm 上只有旧版本插件（`0.4.0`），仅支持旧版，请勿使用。请使用下方 GitHub 源码安装，或使用 release / 本地 tarball 安装。
 
 安装到 Web profile：
 
@@ -240,9 +242,9 @@ dsh plugin --profile web add "link:$PWD"
 常用检查：
 
 ```bash
-npm test
-npm run build
-npm run smoke
+pnpm test
+pnpm run build
+pnpm run smoke
 ```
 
 如果旧版 Harness 本地环境缺少已链接依赖，请先停止 `dsh web`，再运行：
@@ -274,7 +276,7 @@ deepseek-flow/
 ## 常见问题
 
 - **看不到 DeepSeek Flow 标签：**用 `dsh web --dump-config` 确认插件已挂载，然后重启 Web profile。
-- **界面还是旧版：**执行 `npm run build`；Host 有变化时重启服务，并对浏览器进行硬刷新。
+- **界面还是旧版：**执行 `pnpm run build`；Host 有变化时重启服务，并对浏览器进行硬刷新。
 - **AI 操作提示没有可用 provider：**先在 Session 或助手菜单中选择可用模型。
 - **应用修改被拒绝：**有限重试应使用带正整数 `maxIterations` 和非空 `exitCondition` 的反馈边；其他情况按提示修复普通环路、缺失输入、分支上限或过期 revision，再提交完整拓扑。
 - **流程图没有闪烁进度：**确认当前 Session 执行步骤时调用了 `flow_progress`（步骤开始时 `running`，结束时 `done`/`failed`/`skipped`，整体结束用 `completed`/`cancelled`）；进度按 Session 保存，超过 30 分钟无更新会过期；需要 Agent 重新读取 Skill。

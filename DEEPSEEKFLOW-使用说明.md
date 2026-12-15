@@ -9,6 +9,8 @@
 
 ### 第 1 步：安装
 
+> **请勿通过 npm 安装本插件。** npm 上只有旧版本（0.4.0），仅支持旧版插件，请勿使用。请使用下方的 GitHub 源码安装，或 release / 本地 tarball。
+
 ```bash
 # 在线安装
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
@@ -205,7 +207,7 @@ bash scripts/ensure-deps.sh
 dsh plugin --profile web remove deepseek-flow
 
 # 重新构建客户端（改过 src/client 后）
-npm run build
+pnpm run build
 ```
 
 ---
