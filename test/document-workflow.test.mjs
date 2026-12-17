@@ -244,12 +244,13 @@ test("scaffold carries gate-style prompts and built-in RSI that survives updates
     id: "rsi-flow",
     name: "RSI Flow",
     language: "en",
-    rsi: { benchmark: "Tests pass", metric: "pass rate", loss: "1 - pass rate", target: 0.1, window: 3 }
+    rsi: { benchmark: "Tests pass", metric: "pass rate", loss: "1 - pass rate", target: 0.1 }
   });
 
   assert.equal(created.language, "en");
   assert.equal(created.rsi.benchmark, "Tests pass");
-  assert.equal(created.rsi.window, 3);
+  assert.equal(created.rsi.target, 0.1);
+  assert.equal(created.rsi.window, undefined);
   const executable = created.nodes.find((node) => node.kind === "agent" && node.data.label === "Execute");
   assert.match(executable.data.prompt, /^Routing gate:/);
   assert.match(executable.data.prompt, /Benchmark gate:/);
@@ -267,7 +268,8 @@ test("scaffold carries gate-style prompts and built-in RSI that survives updates
   assert.match(workflow, /## RSI/);
   assert.match(workflow, /- Benchmark gate: Tests pass/);
   assert.match(workflow, /- Loss: 1 - pass rate \(target <= 0\.1, lower is better\)/);
-  assert.match(workflow, /- Stability: 3 consecutive passing evaluations/);
+  assert.match(workflow, /- Cadence: run the active workflow once per invocation/);
+  assert.match(workflow, /- Rollout: a candidate becomes the accepted baseline only when its next run beats/);
   assert.match(workflow, /never append lessons/);
   assert.match(workflow, /## Routing gate/);
   assert.match(workflow, /## Benchmark gate/);
@@ -276,7 +278,8 @@ test("scaffold carries gate-style prompts and built-in RSI that survives updates
     { ...normalized, rsi: { benchmark: "New gate", window: 5 } },
     { storageRoot: root, scope: "session-rsi", previousFlow: normalized }
   );
-  assert.equal(changed.rsi.window, 5);
+  assert.equal(changed.rsi.window, undefined);
+  assert.equal(changed.rsi.target, 0);
   assert.equal(changed.rsi.metric, "benchmark pass rate");
 });
 

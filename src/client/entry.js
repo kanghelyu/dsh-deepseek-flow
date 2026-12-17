@@ -181,7 +181,8 @@ function VersionHistory({ connection, sessionId, current, t, onRestore, onClose 
       onChange: (event) => setRevision(Number(event.target.value))
     }, versions.map((item) => {
       const label = item.original ? (item.revision === 1 ? t.originalVersion : t.earliestVersion)
-        : item.source === "rsi" ? "RSI" : item.source === "restore" ? t.restoredVersion : "";
+        : item.source === "rsi" ? t.candidateScore : item.source === "restore" ? t.restoredVersion
+          : item.source === "rollback" ? t.rsiRolledBack : "";
       const date = Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toLocaleString() : "";
       return React.createElement("option", { key: item.revision, value: item.revision },
         [`r${item.revision}`, label, date, item.name].filter(Boolean).join(" · "));
@@ -1069,11 +1070,13 @@ function Studio({ connection, sessionId, language }) {
           persistedRevisionRef.current.set(flowId, Number(remoteFlow.revision) || 0);
           setPersistedTopologySignature(topologySignature(remoteFlow));
           if (remoteFlow.revisionSource === "rsi") setMessage(`${t.rsiApplied} r${remoteFlow.revision}`);
+          else if (remoteFlow.revisionSource === "rollback") setMessage(`${t.rsiRolledBack} r${remoteFlow.revision}`);
           return;
         }
         showFlow(remoteFlow, { resetDocument: false });
         setDirty(false);
         setMessage(remoteFlow.revisionSource === "rsi" ? `${t.rsiApplied} r${remoteFlow.revision}`
+          : remoteFlow.revisionSource === "rollback" ? `${t.rsiRolledBack} r${remoteFlow.revision}`
           : decision === "already-persisted" ? t.topologyAlreadyPersisted : t.topologySessionSynced);
       } catch {
         // Background synchronization is opportunistic; normal load/apply paths
@@ -2871,13 +2874,18 @@ function Studio({ connection, sessionId, language }) {
     }
   });
 
-  const scoreDialog = scores?.latest && React.createElement("dialog", {
+  const hasScores = Boolean(scores && (scores.latest || scores.accepted || scores.candidate));
+  const scoreDialog = hasScores && React.createElement("dialog", {
     key: currentId, ref: scoresRef, className: "df-confirm df-scores", "aria-label": t.evaluations, onKeyDown: dismissDialog
   },
     React.createElement("h3", null, t.evaluations),
     React.createElement("p", null, scores.benchmark),
-    React.createElement("p", null, `${scores.loss} ≤ ${scores.target} · ${t.streak} ${scores.streak}/${scores.window}`),
-    React.createElement("ol", null, scores.recent.slice().reverse().map((item, i) =>
+    React.createElement("p", null, `${scores.loss} ≤ ${scores.target}`),
+    scores.accepted && React.createElement("p", null,
+      `${t.acceptedScore}: r${scores.accepted.revision} · ${scores.accepted.passed ? t.passed : t.failedScore} · loss ${scores.accepted.loss}`),
+    scores.candidate && React.createElement("p", null,
+      `${t.candidateScore}: r${scores.candidate.revision} · ${t.awaitingRun}`),
+    React.createElement("ol", null, (scores.recent ?? []).slice().reverse().map((item, i) =>
       React.createElement("li", { key: i },
         React.createElement("strong", null,
           `r${item.revision} · ${item.source === "user_feedback" ? t.userFeedback : item.passed && item.loss <= scores.target ? t.passed : t.failedScore} · loss ${item.loss}`),
@@ -2904,11 +2912,13 @@ function Studio({ connection, sessionId, language }) {
         "aria-label": t.liveCount, "aria-valuetext": progress.detail }),
       `${progress.resolved}/${progress.total}`),
     liveRun && React.createElement("span", { className: "df-livebar__note", title: liveNote }, liveNote),
-    scores?.latest && React.createElement("button", {
+    hasScores && React.createElement("button", {
       type: "button", className: "df-livebar__btn", "data-df-action": "show-scores",
       title: t.evaluations, "aria-haspopup": "dialog",
       onClick: () => scoresRef.current?.showModal()
-    }, `RSI · ${scores.latest.revision !== scores.revision ? t.previousScore : scores.stable ? t.stable : scores.streak ? t.confirmScore : t.iterate}`),
+    }, `RSI · ${scores.candidate
+      ? `${t.candidateScore} r${scores.candidate.revision}`
+      : scores.accepted ? `${t.acceptedScore} r${scores.accepted.revision}` : t.rsiIdle}`),
     liveRun?.currentStepId && React.createElement("button", {
       type: "button",
       className: "df-livebar__btn",

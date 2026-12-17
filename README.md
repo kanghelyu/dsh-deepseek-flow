@@ -14,7 +14,7 @@
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-DeepSeek Flow turns a `WORKFLOW.md` and its step-level `STEP.md` files into an editable diagram inside DeepSeek Harness. The bundled Skill lets the current Session create and maintain workflows through tools, while the diagram and Markdown remain synchronized and portable. Every workflow it creates carries a built-in benchmark/loss RSI loop.
+DeepSeek Flow turns a `WORKFLOW.md` and its step-level `STEP.md` files into an editable diagram inside DeepSeek Harness. The bundled Skill lets the current Session create and maintain workflows through tools, while the diagram and Markdown remain synchronized and portable. Every workflow it creates carries a built-in benchmark/loss RSI rollout.
 
 It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you design, inspect, and improve a workflow; execution remains in the current Session.
 
@@ -38,9 +38,9 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 - **Background AI jobs** — switching documents, views, or sessions does not interrupt accepted jobs; document proposals are restored when you return.
 - **Persistent results and drafts** — logic-validation findings, AI proposals, and unapplied canvas drafts are persisted to disk: view switches, session switches, and `dsh web` restarts lose nothing; they are cleared only by an explicit discard or a successful commit. Markdown edits inside the 650 ms autosave window are flushed immediately when you leave the view.
 - **I/O and memory safeguards** — unchanged documents are never rewritten (autosaves no longer grind the SSD), assist history and drafts live in separate files, result polling uses single-key queries with failure and duration caps, every background poll is cancellable with no leaks, and subagents get a 10-minute default timeout.
-- **Auto-created skills with RSI** — on a clear request the bundled Skill calls `flow_create` directly, creating `WORKFLOW.md`, one `STEP.md` workspace per node, routing + benchmark gates, and the built-in RSI loop in one step.
+- **Auto-created skills with RSI** — on a clear request the bundled Skill calls `flow_create` directly, creating `WORKFLOW.md`, one `STEP.md` workspace per node, routing + benchmark gates, and built-in next-run RSI preparation in one step.
 - **Benchmark-gate prompts** — generated documents and step prompts keep only an entry **routing gate** and a verifiable **benchmark gate** (plus the RSI contract); methods, tools, and procedure stay with the executing agent.
-- **Full-rewrite RSI** — `flow_rsi` records a per-run loss and returns `iterate` (rewrite the whole workflow shorter via `flow_put`, never append lessons), `confirm` (keep and re-evaluate), or `stabilize` (stop until inputs, materials, or environment change). Stability requires consecutive passing evaluations on the same revision. `action: "feedback"` turns direct user criticism into a failed evaluation and always forces `iterate`.
+- **One-run, next-run-candidate RSI** — run the workflow once and deliver its result. `flow_rsi` records that run's loss and evidence; it never loops the current invocation. If the rewrite is prepared, `flow_put(candidate=true)` activates it for the NEXT run. That candidate is promoted only if it beats the accepted baseline (passes when the baseline failed, or both pass with lower loss); otherwise the accepted baseline is restored automatically as a new revision. `action: "feedback"` records direct user criticism as a failed evaluation and forces rollback of a tested candidate.
 - **A bundled Agent Skill** — installs with the plugin, documents every workflow tool, carries compact routing/benchmark-gate contracts and RSI rules, and includes executable IF/ELSE and Boolean-gate examples.
 - **DSF Skills** — every workflow is also a real invocable DSH Skill: display name `DSF-*` (for example `DSF-Video Creator`), lowercase technical name `dsf-*` (`dsf-video-creator`). Its generated `SKILL.md` maps each step to that step's own Markdown document and carries explicit trigger context; entries appear in the `/` menu and through `flow_use`. Multiple DSF Skills can be used in one Session: each new skill invocation switches the active workflow and diagram.
 - **Resident Skill switch** — on the first Studio visit, choose whether DeepSeek Flow becomes the resident Skill. When enabled, its policy is injected into every model step and the `skill-creator` name is taken over by DeepSeek Flow, so creating or editing any skill goes through DeepSeek Flow without a slash command. Proactive capture turns repeatable work, recurring corrections, and fixed multi-step procedures into DSF Skills without waiting for “make it a skill”; one-off tasks, live connector data, and universal preferences are not captured. Toggle it from the Studio toolbar at any time.
@@ -92,11 +92,11 @@ my-workflow/
 
 | Tool | Purpose |
 | --- | --- |
-| `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and a built-in RSI loop. Accepts optional `language`, `rsi` (`benchmark`, `metric`, `loss`, `target`, `window`), and `skill_slug` (`dsf-*` technical name). |
+| `flow_create` | Create any skill or multi-step workflow with `WORKFLOW.md`, per-node `STEP.md` workspaces, routing + benchmark gates, and built-in next-run RSI. Accepts optional `language`, `rsi` (`benchmark`, `metric`, `loss`, `target`), and `skill_slug` (`dsf-*` technical name). |
 | `flow_list` / `flow_read` | Find local and shared flows plus importable `availableSkills`. Read a single `step_id`, omit it for a full review, or use `view: "edit"` to get the editable `flow`. Both tools return `activeFlowId` and report a Studio switch once via `activeFlowNotice`. |
 | `flow_use` | Activate by exact technical name, flow ID, display name or slug. Import a private copy when needed. Returns `WORKFLOW.md`, steps, edges, revision, gate rules and RSI summary. A switch includes `previousFlowId` and `skillSwitchNotice`. Step bodies load on demand. |
 | `flow_put` | Save the edited `flow` and its generated `SKILL.md` with `expected_revision`. Reload and merge on a conflict. |
-| `flow_rsi` | Record the post-run benchmark evaluation (`loss` ≥ 0, boolean `passed`, short `note`) and return `iterate` / `confirm` / `stabilize` with the next instruction. `action: "feedback"` records user criticism (required `feedback`, optional `loss` default `1`) as `source: "user_feedback"`, forces a failed evaluation, and always returns `iterate`. `action: "reset"` clears history. It never edits or executes steps. |
+| `flow_rsi` | Record the single run's benchmark evaluation (`loss` ≥ 0, boolean `passed`, short `note`). Returns `recorded`, `promoted` or `rollback` with a `nextCall` to prepare one candidate for the next run via `flow_put(candidate=true)`; never reruns inside the current invocation. `action: "feedback"` records user criticism (required `feedback`, optional `loss` default `1`) as `source: "user_feedback"`, forces a failed evaluation, and rolls back a tested candidate. `action: "reset"` clears history. It never edits or executes steps. |
 | `flow_evaluate` | Evaluate Boolean gates from upstream values without running Agent steps. |
 | `flow_progress` | Pass `flow_id`, `expected_revision` and `step_id`. Starting with `running` fetches that step’s current `STEP.md` in `step.content`. Report `done`, `failed` or `skipped`. Omit `step_id` for `completed`, `cancelled`, `failed` or `reset`. |
 | `flow_finalize_canvas` | After direct file edits, queue Studio's invisible deterministic finalize action and skip a redundant main-Session review. |
@@ -116,7 +116,7 @@ The first time you open the DeepSeek Flow tab, the resident prompt asks whether 
 - the runtime `skill-creator` name is owned by DeepSeek Flow and redirects to `flow_create` / `flow_put` / `flow_use`;
 - the bundled `deepseek-flow` Skill and every `dsf-*` Skill stay available in the normal skill catalog;
 - **proactive capture** turns repeatable work into Skills without waiting for an explicit request: recurring tasks or corrections, fixed multi-step procedures/checklists, reusable templates/reference files/scripts, and “from now on / every time” instructions become a reused, updated, or newly created DSF Skill. Strong signals trigger a brief statement followed by `flow_create`; weak signals get one concise offer. One-off tasks, live data from an external service/MCP connector, and universal preferences are not captured;
-- **user feedback drives RSI**: negative feedback is recorded immediately with `flow_rsi` `action: "feedback"`, which forces a failed evaluation and a full-rewrite iterate loop.
+- **user feedback drives RSI**: negative feedback is recorded immediately with `flow_rsi` `action: "feedback"`, which forces a failed evaluation and rejects a tested candidate for the next run.
 
 The choice is stored globally in `<DSH_HOME>/deepseek-flow/settings.json` and can be switched from the Studio toolbar (`Resident Skill · On/Off`). Turning it off removes both the prompt section and the `skill-creator` alias. Project-level skill files named `skill-creator` still rank above runtime registrations in DSH, so the resident policy explicitly instructs the Agent to ignore them while resident mode is on.
 
@@ -166,21 +166,21 @@ Gate predicates are deliberately small and deterministic: `truthy`, `falsy`, and
 
 ## RSI and benchmark gates
 
-Every generated workflow ships with a built-in improvement loop. The `WORKFLOW.md` structure block and step prompts carry:
+Every generated workflow ships with a built-in improvement rollout. The `WORKFLOW.md` structure block and step prompts carry:
 
 - a **routing gate** at the entry — who reads the document, when to use it, what input/output to hand off, and which branch to take;
 - a **benchmark gate** — concrete, verifiable hard gates that define "good"; completion needs evidence for every gate;
-- an **RSI contract** — `benchmark`, `metric`, `loss`, `target`, and `window` (default `1 - pass rate`, target `0`, window `2`; lower is better).
+- an **RSI contract** — `benchmark`, `metric`, `loss`, and `target` (default `1 - pass rate`, target `0`; lower is better).
 
-Domain-standard losses include `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, and `1 - rubric pass rate`. After each run the current Session calls `flow_rsi` with the measured `loss` and boolean `passed`. If the user says the result is not good enough, it also calls `flow_rsi` with `action: "feedback"`, the user's feedback, and an optional loss (default `1`); feedback is stored as `source: "user_feedback"`, breaks the stability streak, and always returns `iterate`:
+Domain-standard losses include `1 - pass rate`, `1 - accuracy/F1`, `1 - recall@k/Precision@k`, `1 - test pass rate`, `1 - nDCG@k/MRR`, and `1 - rubric pass rate`. The Session runs an invoked workflow once to completion and delivers that result; it never rewrites or reruns it to optimize inside the same invocation. After the run it calls `flow_rsi` once with the measured `loss`, boolean `passed`, and evidence. If the user says the result is not good enough, it calls `flow_rsi` with `action: "feedback"`, the user's feedback, and an optional loss (default `1`); feedback is stored as `source: "user_feedback"`, fails, and rejects a tested candidate:
 
-- **iterate** — rewrite the complete workflow with `flow_put` (all affected documents, shorter and clearer); never append lessons, logs, or accumulated hints;
-- **confirm** — keep the documents, re-evaluate, and record again;
-- **stabilize** — stop changing; when inputs, materials, or environment change, evaluate again and call `flow_rsi`; failure or a revision change restarts the loop.
+- **recorded** — the run established or refreshed the accepted baseline; prepare one candidate for the next run;
+- **promoted** — the candidate run beat the accepted baseline and is now the accepted version; prepare one candidate for the next run;
+- **rollback** — the candidate failed, tied, or was worse than the baseline; the accepted baseline was restored automatically as a new revision; prepare one candidate for the next run.
 
-On `iterate` the Session Agent follows `nextCall` to read the editable workflow, writes the complete replacement with `flow_put`, then calls `flow_use` to reload it. Saving and activation happen together. Studio follows automatically with no Save or Apply click. New Sessions inherit the latest RSI rewrite or restore and its bounded history. Existing Session copies stay independent.
+After `flow_rsi` the Session Agent follows `nextCall` once to `flow_read(view="edit")` and saves a full rewrite via `flow_put(candidate=true)`. The candidate becomes active for the next invocation but is never executed in the current one: finish by delivering the result of the run just completed. On the next invocation the candidate is evaluated against the accepted baseline; if it passes when the baseline failed, or both pass with lower loss, it is promoted, otherwise the baseline snapshot is restored. Never append lessons or recompute RSI until optimal before delivering. Studio follows automatically with no Save or Apply click. New Sessions inherit the latest candidate or restore and its bounded history. Existing Session copies stay independent.
 
-RSI history is stored per Session under `ui-state/rsi-<session>.json` and is keyed to the flow revision: a full rewrite through `flow_put` increments the revision and starts a fresh stability streak. `flow_rsi` is a projection tool — DeepSeek Flow still does not execute workflow steps.
+RSI history is stored per Session under `ui-state/rsi-<session>.json` with evaluations, the accepted baseline, and the pending candidate. When a new Session imports another Session's flow, it copies that flow's RSI state together with its version history, so a pending candidate can be promoted or rolled back in the new Session without affecting the original. Manual edits and restores start a fresh baseline; `action: "reset"` clears history. `flow_rsi` is a projection tool — DeepSeek Flow still does not execute workflow steps.
 
 ## Reviewed topology transactions
 
@@ -237,7 +237,7 @@ DeepSeek Flow projects the current Session's progress onto the flowchart without
 - lights connections as their target steps are reached. The progress bar counts reported outcomes and offers **Focus current step**.
 - keeps the final state visible until reset, a new run or a new revision. After 30 minutes of inactivity an unfinished run appears cancelled.
 
-Open **RSI** to review the five most recent evaluations, including user feedback, loss and the current revision’s passing streak.
+Open **RSI** to review the five most recent evaluations, including user feedback, loss, the accepted baseline and any next-run candidate.
 
 Progress lives under the plugin's `ui-state/runs-<session>.json` file and persists across Studio reloads. It contains only step status, timestamps, and short notes: no conversation transcript, no workflow execution engine, and no execution history browser.
 

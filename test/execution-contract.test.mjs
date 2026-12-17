@@ -165,33 +165,70 @@ test("discovery includes importable skills without sharing the original document
   assert.notEqual((await host.store.listFlow("c", id)).docRoot, template.docRoot);
 });
 
-test("passing scores stabilize, rejection persists, and a rewrite restarts the window", async (t) => {
+test("RSI runs once, prepares one candidate, promotes a winner, and rolls back a loser", async (t) => {
   const { call, host, studio, root } = await fixture(t);
   const { id } = await call("flow_create", choice);
-  for (const decision of ["confirm", "stabilize"]) {
-    assert.equal((await call("flow_rsi", { passed: true, loss: 0, note: "Checks passed" })).decision, decision);
-  }
-  const failed = await call("flow_rsi", { action: "feedback", feedback: "Missed the date", loss: 0 });
-  assert.equal(failed.decision, "iterate");
-  host.uiState = new UiStateStore(root);
-  const { rsi } = await studio.liveState("a", id);
-  assert.equal(rsi.latest.feedback, "Missed the date");
-  assert.equal(rsi.stable, false);
-  assert.deepEqual(failed.nextCall, { tool: "flow_read", arguments: { id, view: "edit", expected_revision: 1 } });
-  const { flow } = await call(failed.nextCall.tool, failed.nextCall.arguments);
-  flow.workflowContent = "# Revised\n\nRequire a deadline.";
+  const baseline = await call("flow_rsi", { passed: false, loss: 0.6, note: "Initial run" });
+  assert.equal(baseline.decision, "recorded");
+  assert.equal(baseline.revision, 1);
+  assert.deepEqual(baseline.nextCall, { tool: "flow_read", arguments: { id, view: "edit", expected_revision: 1 } });
+  const { flow } = await call("flow_read", { id, view: "edit" });
+  flow.workflowContent = "# Candidate two\n\nRequire a deadline.";
   flow.nodes.find((node) => node.id === "yes").data.prompt = "Check the exact deadline.";
-  const saved = await call("flow_put", { flow, expected_revision: 1 });
-  assert.equal(saved.activeFlowId, id);
+  const saved = await call("flow_put", { flow, expected_revision: 1, candidate: true });
+  assert.equal(saved.candidate, true);
+  assert.equal(saved.revision, 2);
   assert.equal(saved.revisionSource, "rsi");
-  const latest = await call(saved.nextCall.tool, saved.nextCall.arguments);
-  assert.equal(latest.switched, false);
-  assert.equal(latest.revision, 2);
-  assert.match(latest.workflowContent, /Require a deadline/);
-  const started = await call("flow_progress", { step_id: "yes", status: "running", expected_revision: latest.revision });
-  assert.equal(started.step.content, "Check the exact deadline.");
-  await assert.rejects(call("flow_read", failed.nextCall.arguments), /revision changed/);
-  assert.equal((await call("flow_rsi", { passed: true, loss: 0 })).decision, "confirm");
+  assert.equal(saved.nextCall, undefined);
+  host.uiState = new UiStateStore(root);
+  let live = await studio.liveState("a", id);
+  assert.equal(live.rsi.current, "candidate");
+  assert.deepEqual(live.rsi.candidate, { revision: 2, baseRevision: 1 });
+  assert.equal(live.rsi.accepted.revision, 1);
+
+  const promoted = await call("flow_rsi", { passed: true, loss: 0.2, note: "Checks passed" });
+  assert.equal(promoted.decision, "promoted");
+  assert.equal(promoted.promoted, true);
+  assert.equal(promoted.rolledBack, false);
+  assert.equal(promoted.revision, 2);
+  assert.equal(promoted.accepted.revision, 2);
+  assert.equal(promoted.candidate, null);
+  assert.equal(promoted.nextCall.arguments.expected_revision, 2);
+
+  const next = await call("flow_read", { id, view: "edit" });
+  next.flow.workflowContent = "# Candidate three\n\nShorter.";
+  const third = await call("flow_put", { flow: next.flow, expected_revision: 2, candidate: true });
+  assert.equal(third.revision, 3);
+  const rejected = await call("flow_rsi", { passed: true, loss: 0.5, note: "Worse" });
+  assert.equal(rejected.decision, "rollback");
+  assert.equal(rejected.rolledBack, true);
+  assert.equal(rejected.revision, 4);
+  assert.equal(rejected.evaluatedRevision, 3);
+  assert.equal(rejected.accepted.revision, 4);
+  const restored = await call("flow_read", { id, view: "edit" });
+  assert.match(restored.flow.workflowContent, /Candidate two/);
+  assert.equal(restored.flow.revision, 4);
+  assert.equal(restored.flow.revisionSource, "rollback");
+  live = await studio.liveState("a", id);
+  assert.equal(live.rsi.current, "accepted");
+  assert.equal(live.rsi.accepted.revision, 4);
+  assert.equal(live.rsi.candidate, null);
+
+  const feedback = await call("flow_put", {
+    flow: { ...restored.flow, workflowContent: "# Candidate five" },
+    expected_revision: 4,
+    candidate: true
+  });
+  assert.equal(feedback.revision, 5);
+  const failed = await call("flow_rsi", { action: "feedback", feedback: "Missed the date", loss: 0 });
+  assert.equal(failed.decision, "rollback");
+  assert.equal(failed.evaluatedRevision, 5);
+  assert.equal(failed.revision, 6);
+  assert.match(failed.next, /user's feedback/);
+  const feedbackLive = await studio.liveState("a", id);
+  assert.equal(feedbackLive.rsi.latest.feedback, "Missed the date");
+  assert.equal(feedbackLive.rsi.latest.source, "user_feedback");
+  assert.equal(feedbackLive.rsi.accepted.revision, 6);
 });
 
 test("version previews survive restart, restore as a new revision and remain scoped", async (t) => {
@@ -250,15 +287,16 @@ test("upgrading a workflow without snapshots pins the earliest recoverable revis
   assert.equal((await studio.versions({ ...request, revision: 9, restore: true, expectedRevision: 17 })).description, "");
 });
 
-test("new Sessions inherit the latest RSI rewrite or restore and can roll back independently", async (t) => {
+test("new Sessions inherit the latest RSI candidate or restore and remain independent", async (t) => {
   const { call, studio, host } = await fixture(t);
   const { id, skillName } = await call("flow_create", choice);
   const original = await call("flow_use", { skill: skillName }, "b");
   const fail = await call("flow_rsi", { passed: true, loss: 0.4 }, "b");
-  assert.equal(fail.decision, "iterate");
+  assert.equal(fail.decision, "recorded");
   const { flow } = await call(fail.nextCall.tool, fail.nextCall.arguments, "b");
   flow.workflowContent = "# Rewrite in Session B";
-  const saved = await call("flow_put", { flow, expected_revision: 1 }, "b");
+  const saved = await call("flow_put", { flow, expected_revision: 1, candidate: true }, "b");
+  assert.equal(saved.candidate, true);
   assert.equal(saved.revisionSource, "rsi");
   const latest = await call("flow_use", { skill: skillName }, "c");
   assert.equal(latest.revision, 2);
@@ -274,6 +312,48 @@ test("new Sessions inherit the latest RSI rewrite or restore and can roll back i
   assert.equal((await call("flow_use", { skill: skillName }, "b")).workflowContent, latest.workflowContent);
   const fork = await studio.versions({ sessionId: "d", flowId: id });
   assert.deepEqual(fork.map((item) => [item.revision, item.source]), [[2, "rsi"], [1, "original"]]);
+});
+
+test("new Sessions inherit the RSI baseline and candidate, then roll out independently", async (t) => {
+  const { call, studio } = await fixture(t);
+  const { id, skillName } = await call("flow_create", choice);
+  await call("flow_use", { skill: skillName }, "b");
+  const baseline = await call("flow_rsi", { passed: true, loss: 0.4, note: "Baseline" }, "b");
+  assert.equal(baseline.decision, "recorded");
+  const { flow } = await call("flow_read", { id, view: "edit" }, "b");
+  flow.workflowContent = "# Candidate in Session B";
+  await call("flow_put", { flow, expected_revision: 1, candidate: true }, "b");
+
+  const inherited = await call("flow_use", { skill: skillName }, "c");
+  assert.equal(inherited.revision, 2);
+  assert.equal(inherited.imported, true);
+  assert.equal(inherited.rsiState.evaluations, 1);
+  assert.equal(inherited.rsiState.accepted.revision, 1);
+  assert.deepEqual(inherited.rsiState.candidate, { revision: 2, baseRevision: 1 });
+  assert.equal((await call("flow_use", { skill: skillName }, "b")).rsiState.candidate.revision, 2);
+
+  const promoted = await call("flow_rsi", { passed: true, loss: 0.2, note: "Candidate wins" }, "c");
+  assert.equal(promoted.decision, "promoted");
+  assert.equal(promoted.revision, 2);
+  const c = await studio.liveState("c", id);
+  assert.equal(c.rsi.current, "accepted");
+  assert.equal(c.rsi.accepted.revision, 2);
+  assert.equal(c.rsi.candidate, null);
+
+  const rolledBack = await call("flow_rsi", { passed: true, loss: 0.6, note: "Candidate loses" }, "b");
+  assert.equal(rolledBack.decision, "rollback");
+  assert.equal(rolledBack.revision, 3);
+  const b = await studio.liveState("b", id);
+  assert.equal(b.rsi.accepted.revision, 3);
+  assert.equal(b.rsi.candidate, null);
+  assert.equal((await studio.liveState("c", id)).rsi.accepted.revision, 2);
+
+  const d = await call("flow_use", { skill: skillName }, "d");
+  assert.equal(d.revision, 3);
+  assert.equal(d.rsiState.evaluations, 2);
+  assert.equal(d.rsiState.accepted.revision, 3);
+  assert.equal(d.rsiState.candidate, null);
+  assert.equal(d.rsiState.current, "accepted");
 });
 
 test("saving unrelated edits preserves disk Markdown and conflicting edits fail cleanly", async (t) => {

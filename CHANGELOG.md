@@ -2,6 +2,15 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.10.0] - 2026-12-17
+
+### Changed
+
+- **One run per invocation; RSI prepares the next run.** An invoked workflow now runs once to completion and delivers that result. `flow_rsi` records the single run's loss, passed flag and evidence and returns `recorded`, `promoted` or `rollback` with a `nextCall`; it never loops the current invocation or demands iterating to optimal before delivery. Missing evidence still fails.
+- **Candidate-based rollout with automatic rollback.** After `flow_rsi`, save one full rewrite with `flow_put(candidate=true)`. It activates as the next-run candidate and is never executed in the current invocation. On the next run it is promoted only if it beats the accepted baseline (passes when the baseline failed, or both pass with lower loss); a worse, equal, failed or user-rejected candidate restores the accepted baseline snapshot as a new revision automatically. Manual edits and version restores start a fresh baseline; `flow_rsi action="feedback"` forces a failed evaluation and rejects a tested candidate.
+- **RSI state and visibility.** RSI state schema v2 stores evaluations, the accepted baseline and the pending candidate; the retired `window` config is ignored and project files remain compatible. New Sessions inherit the copied flow's RSI baseline and pending candidate together with its version history, including bounded evaluations, so promotion and rollback work in the new Session without touching the original. Studio's RSI dialog and live bar show accepted/candidate revisions and awaiting-next-run status.
+- Updated prompts, bundled Skill, resident policy, generated workflow documents, READMEs, guides and examples to the one-run/candidate contract.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added

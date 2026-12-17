@@ -9,7 +9,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const model = { provider: "flow-test", id: "scripted", name: "Flow Test", context: { contextWindow: 128000 } };
 const report = (step_id, status, note) => ["flow_progress", { step_id, status, note }];
-const pass = ["flow_rsi", { loss: 0, passed: true, note: "Deadline present" }];
+const baseline = ["flow_rsi", { loss: 0.6, passed: false, note: "Initial run" }];
+const promoted = ["flow_rsi", { loss: 0.2, passed: true, note: "Checks passed" }];
+const rejected = ["flow_rsi", { loss: 0.5, passed: true, note: "Not better" }];
 // The model must follow tool output, including the dynamic id and current
 // revision. Extract JSON results from the host's message content blocks.
 function toolResults(messages) {
@@ -33,10 +35,10 @@ function followNext(results) {
 
 const revisedStep = "Include the exact deadline and verify it.";
 function rewrite(results) {
-  const { flow, revision } = results.findLast((result) => result.flow?.nodes && result.revision === 1);
+  const { flow, revision } = results.findLast((result) => result.flow?.nodes);
   flow.workflowContent = "# DSF-Digest\n\n## Routing gate\nWrite the digest.\n\n## Benchmark gate\nRequire the exact deadline.";
   flow.nodes.find((node) => node.id === "draft").data.prompt = revisedStep;
-  return ["flow_put", { flow, expected_revision: revision }];
+  return ["flow_put", { flow, expected_revision: revision, candidate: true }];
 }
 
 const calls = [
@@ -50,26 +52,34 @@ const calls = [
   report("draft", "done"),
   report("output", "done"),
   report(undefined, "completed"),
-  pass, pass,
-  "stable-visible",
+  baseline,
+  followNext, rewrite,
+  "candidate-saved-visible",
+  ["flow_use", { skill: "dsf-digest" }],
+  report("input", "done"),
+  report("draft", "running", "Checking the candidate"),
+  "candidate-run-visible",
+  report("draft", "done"),
+  report("output", "done"),
+  report(undefined, "completed"),
+  promoted,
+  followNext, rewrite,
+  "promoted-visible",
+  ["flow_use", { skill: "dsf-digest" }],
+  report("input", "done"),
+  report("draft", "running", "Checking the candidate again"),
+  "rollback-run-visible",
+  report("draft", "done"),
+  report("output", "done"),
+  report(undefined, "completed"),
+  rejected,
+  "rollback-visible",
   ["flow_use", { skill: "dsf-quality-check" }],
   report("verify", "running"),
   "verify-visible",
   report("verify", "done"),
   report(undefined, "completed"),
-  ["flow_use", { skill: "dsf-digest" }],
-  ["flow_use", { skill: "dsf-digest" }],
-  ["flow_rsi", { action: "feedback", feedback: "The summary missed the deadline." }],
-  "feedback-visible",
-  followNext, rewrite, followNext,
-  ["flow_progress", { step_id: "draft", status: "running", note: "Checking the revised deadline", expected_revision: 2 }],
-  "rewrite-visible",
-  (results) => {
-    if (!results.some((result) => result.step?.content === revisedStep)) throw new Error("Revised STEP.md was not loaded");
-    return report("draft", "done");
-  },
-  report(undefined, "completed"),
-  pass
+  ["flow_use", { skill: "dsf-digest" }]
 ];
 
 const checks = createScaffoldFlow({
@@ -121,6 +131,14 @@ class ScriptedModel extends LlmAdapter {
   async resolveModel() { return model; }
   async *stream(options) {
     const index = 0;
+    if (options.purpose === "compaction") {
+      const text = "Flow integration. Use only DeepSeek Flow. Run the selected skill. Test the routing gate.";
+      yield { type: "block-start", index, blockType: "text" };
+      yield { type: "text-delta", index, text };
+      yield { type: "block-end", index, block: { type: "text", text } };
+      yield { type: "finish", reason: { kind: "stop" } };
+      return;
+    }
     const messages = JSON.stringify(options.messages);
     const active = !options.purpose && messages.includes("Flow integration");
     const resident = messages.includes("Use only DeepSeek Flow");

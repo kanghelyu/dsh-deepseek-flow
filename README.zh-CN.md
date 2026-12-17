@@ -38,9 +38,9 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 - **后台 AI 任务**——切换文档、视图或会话不会中断已受理任务；回来后仍能看到对应文档的结果。
 - **结果与草稿持久化**——逻辑校验结果、AI 优化方案、未应用的画布草稿都会落盘保存：切视图、切会话、重启 `dsh web` 都不丢；只有你显式丢弃或提交成功后才清除。650ms 防抖窗口内的 Markdown 修改在离开视图时会立即冲刷落盘。
 - **I/O 与内存防护**——文档内容不变不写盘（自动保存不再反复磨损 SSD）、AI 历史与草稿分文件存储、轮询单条查询且有失败/时长双重上限、后台轮询全部可取消不泄漏、子代理默认 10 分钟超时兜底。
-- **自动创建工作流与内置 RSI**——用户提出明确需求时，内置 Skill 直接调用 `flow_create`，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环。
+- **自动创建工作流与内置 RSI**——用户提出明确需求时，内置 Skill 直接调用 `flow_create`，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置的下一轮 RSI 候选机制。
 - **基准门（Benchmark Gate）提示词**——生成的文档与步骤提示只保留入口**路由门**、可验证的**基准门**和 RSI 契约；方法、工具和过程交给执行 Agent 自行决定。
-- **全量重写的 RSI**——`flow_rsi` 记录每次运行的 loss 并返回 `iterate`（通过 `flow_put` 全量重写得更短，禁止追加经验）、`confirm`（保持并复评）或 `stabilize`（停止改动，直到输入、材料或环境变化）。稳定需要同一版本连续多次通过评估；`action: "feedback"` 可把用户直接反馈记为一次失败评估并强制 `iterate`。
+- **一次运行、下一轮候选用 RSI**——每次调用只跑完并交付一轮；`flow_rsi` 只记录该轮的 loss 与证据，从不在本次调用里反复重跑。若准备改写，用 `flow_read(view="edit")` 与 `flow_put(candidate=true)` 保存为**下一轮**候选；下一轮该候选胜过已接受基线（基线失败而候选通过，或都通过且 loss 更低）才成为新版，否则自动回滚到基线版本（新生成为一个 revision）。`action: "feedback"` 将用户直接反馈记为失败评估，并强制拒绝正在测试的候选。
 - **内置 Agent Skill**——随插件安装，说明全部工作流工具，包含紧凑的路由门/基准门契约与 RSI 规则，并提供可直接执行的 IF/ELSE 与布尔门示例。
 - **DSF Skill**——每份工作流同时是一个真正可调用的 DSH Skill：展示名以 `DSF-` 开头（例如 `DSF-Video Creator`），技术名是 `dsf-*` 小写短横线形式（`dsf-video-creator`）。生成的 `SKILL.md` 会把每个步骤映射到该步骤自己的 Markdown 文档，并带有明确的触发场景；在 `/` 菜单和 `flow_use` 中都能看到。同一个 Session 可以切换使用多个 DSF Skill，每次引用新 Skill 都会切换当前工作流与流程图。
 - **常驻 Skill 开关**——第一次打开 Studio 时会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后，它的策略会注入每个模型步骤，并接管 `skill-creator` 这个名字，所有创建、修改技能的工作都直接交给 DeepSeek Flow，不再需要斜杠调用；常驻模式还会主动识别重复任务、反复纠正和固定多步骤流程并沉淀为 DSF Skill，不再等用户说“做成 skill”；一次性任务、外部实时连接数据和通用偏好不会被沉淀。之后可随时在 Studio 工具栏开关。
@@ -92,11 +92,11 @@ my-workflow/
 
 | 工具 | 用途 |
 | --- | --- |
-| `flow_create` | 创建任意 skill 或多步骤工作流，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置 RSI 循环；接受可选的 `language`、`rsi`（`benchmark`、`metric`、`loss`、`target`、`window`）和 `skill_slug`（`dsf-*` 技术名）。 |
+| `flow_create` | 创建任意 skill 或多步骤工作流，一次生成 `WORKFLOW.md`、每个节点的 `STEP.md` 工作区、路由门 + 基准门和内置的下一轮 RSI；接受可选的 `language`、`rsi`（`benchmark`、`metric`、`loss`、`target`）和 `skill_slug`（`dsf-*` 技术名）。 |
 | `flow_list` / `flow_read` | 列出当前会话、共享流程和可导入的 `availableSkills`。传入 `step_id` 仅读取一个步骤，默认读取全部文档供审阅，`view: "edit"` 返回可编辑的 `flow`。两者都会返回 `activeFlowId`，并通过 `activeFlowNotice` 告知一次用户在 Studio 中的切换。 |
 | `flow_use` | 用准确的技术名、流程 ID、展示名或 slug 激活 Skill，必要时导入会话副本。返回 `WORKFLOW.md`、步骤映射、连线、版本、门控规则和 RSI 摘要，步骤正文按需读取。切换时另有 `previousFlowId` 和 `skillSwitchNotice`。 |
-| `flow_put` | 携带 `expected_revision` 保存编辑后的完整 `flow`，并同步生成 `SKILL.md`。遇到冲突请重新读取并合并。 |
-| `flow_rsi` | 记录运行后的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `iterate` / `confirm` / `stabilize` 及下一步指令；`action: "feedback"` 记录用户反馈（必填 `feedback`，可选 `loss` 默认 `1`），保存为 `source: "user_feedback"`，强制失败并始终返回 `iterate`；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
+| `flow_put` | 携带 `expected_revision` 保存编辑后的完整 `flow`，并同步生成 `SKILL.md`；`candidate=true` 将改写保存为下一轮 RSI 候选，下一轮运行后才决定是否采用。遇到冲突请重新读取并合并。 |
+| `flow_rsi` | 记录**单次运行**的基准评估（`loss` ≥ 0、布尔 `passed`、简短 `note`），返回 `recorded` / `promoted` / `rollback` 及 `nextCall`，用于为下一轮准备一个候选，绝不在本次调用里重跑；`action: "feedback"` 记录用户反馈（必填 `feedback`，可选 `loss` 默认 `1`），保存为 `source: "user_feedback"`，强制失败并回滚正在测试的候选；`action: "reset"` 清除历史。它不会修改或执行工作流步骤。 |
 | `flow_evaluate` | 根据上游值计算布尔门，不运行任何 Agent 步骤。 |
 | `flow_progress` | 传入 `flow_id`、`expected_revision` 和 `step_id`。上报 `running` 时，`step.content` 返回最新的 `STEP.md`。结束步骤时上报 `done`、`failed` 或 `skipped`。省略 `step_id` 时可上报整次运行的 `completed`、`cancelled`、`failed` 或 `reset`。 |
 | `flow_finalize_canvas` | Agent 直接改文件后，排队触发 Studio 的不可见确定性定稿动作，跳过主 Session 重复审核。 |
@@ -116,7 +116,7 @@ DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill。展�
 - 运行时 `skill-creator` 这个名字由 DeepSeek Flow 接管，并重定向到 `flow_create` / `flow_put` / `flow_use`；
 - 内置 `deepseek-flow` Skill 与所有 `dsf-*` Skill 仍照常在技能目录中可用；
 - **主动沉淀 Skill**：遇到重复任务/纠正、固定多步骤流程/清单、可复用模板/参考资料/脚本，或「以后都这样 / 每次按这个流程」之类信号时，不等用户明说也会复用、更新或新建 DSF Skill——强信号先简短说明再用 `flow_create` 创建，弱信号只礼貌提议一次；一次性任务、外部实时服务/MCP 数据、通用个人偏好不会被沉淀；
-- **用户反馈驱动 RSI**：用户表示效果不好时立即调用 `flow_rsi` 的 `action: "feedback"`，强制失败并进入全量重写的 `iterate` 循环。
+- **用户反馈驱动 RSI**：用户表示效果不好时立即调用 `flow_rsi` 的 `action: "feedback"`，强制记为失败评估，并让正在测试的候选回滚。
 
 选择保存在全局的 `<DSH_HOME>/deepseek-flow/settings.json`，之后可随时通过 Studio 工具栏（`常驻 Skill · 已开启/已关闭`）切换。关闭后会同时移除提示段落和 `skill-creator` 别名。DSH 中项目级技能文件若也叫 `skill-creator`，优先级会高于运行时注册，因此常驻策略会明确要求 Agent 在常驻模式开启时忽略它。
 
@@ -219,27 +219,27 @@ DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变
 - 实际走到下游步骤时点亮相应连线。实时进度条按已上报的步骤结果计数，并支持定位当前步骤。
 - 保留最终状态，直到重置、开始新一轮运行或保存新版本。运行中超过 30 分钟没有更新会显示为已取消。
 
-点击 **RSI** 可以查看最近五次评估、用户反馈、loss 和当前版本的连续通过次数。
+点击 **RSI** 可以查看最近五次评估、用户反馈、loss、已接受基线和正在等待下一轮运行的候选。
 
 进度保存在插件目录的 `ui-state/runs-<session>.json` 中，刷新 Studio 后仍会恢复。它只包含步骤状态、时间和简短备注，不保存对话正文，不包含工作流执行引擎，也没有执行历史浏览器。
 
 ## RSI 与基准门
 
-每个生成的工作流都自带改进循环。`WORKFLOW.md` 的结构块与步骤提示只写三件事：
+每个生成的工作流都自带下一轮改进机制。`WORKFLOW.md` 的结构块与步骤提示只写三件事：
 
 - **路由门**（入口）——谁读、何时用、输入/输出交接什么、走哪条分支；
 - **基准门**——可验证的硬性门槛，定义“什么叫做得好”；每条门槛都需要可验证证据；
-- **RSI 契约**——`benchmark`、`metric`、`loss`、`target`、`window`（默认 `1 - pass rate`、target `0`、window `2`；越低越好）。
+- **RSI 契约**——`benchmark`、`metric`、`loss`、`target`（默认 `1 - pass rate`、target `0`；越低越好）。
 
-领域标准 loss 包括 `1 - pass rate`、`1 - accuracy/F1`、`1 - recall@k/Precision@k`、`1 - test pass rate`、`1 - nDCG@k/MRR`、`1 - rubric pass rate`。每次运行后由当前 Session 调用 `flow_rsi` 记录实测 `loss` 与布尔 `passed`；若用户表示结果不好，也会调用 `flow_rsi` 的 `action: "feedback"` 并附上用户反馈与可选 loss（默认 `1`），保存为 `source: "user_feedback"`、打断稳定性计数、始终返回 `iterate`：
+领域标准 loss 包括 `1 - pass rate`、`1 - accuracy/F1`、`1 - recall@k/Precision@k`、`1 - test pass rate`、`1 - nDCG@k/MRR`、`1 - rubric pass rate`。每次调用把工作流完整跑一次并交付结果，绝不在同一次调用里为了优化而重写或重跑。运行结束后由当前 Session 调用一次 `flow_rsi` 记录实测 `loss`、布尔 `passed` 与证据；若用户表示结果不好，也会调用 `flow_rsi` 的 `action: "feedback"` 并附上用户反馈与可选 loss（默认 `1`），保存为 `source: "user_feedback"`、强制失败并拒绝正在测试的候选：
 
-- **iterate**——用 `flow_put` 全量重写整个工作流（更新所有受影响的文档，更短更清晰），禁止追加经验、日志或提示；
-- **confirm**——保持文档不变，再次评估并记录；
-- **stabilize**——停止改动；输入、材料或环境变化时重新评估并调用 `flow_rsi`；失败或 revision 变化都会重启循环。
+- **recorded**——该轮建立或刷新了已接受基线，为下一轮准备一个候选；
+- **promoted**——候选运行胜过已接受基线，现已成为接受版本，再为下一轮准备一个候选；
+- **rollback**——候选失败、打平或不如基线；自动把已接受基线恢复为新 revision，再为下一轮准备一个候选。
 
-进入 `iterate` 后，Session Agent 按 `nextCall` 读取完整工作流，用 `flow_put` 写入全量改写并自动启用，再用 `flow_use` 读取新版。Studio 自动同步，无需点击保存或应用。新会话首次调用会继承最新的 RSI 改写或回退结果及其版本历史，已有独立副本的会话保留自己的版本。
+`flow_rsi` 之后，Session Agent 按 `nextCall` 读取一次可编辑工作流，并用 `flow_put(candidate=true)` 写入全量改写；候选只对下一次调用生效，绝不在本次调用中执行——本次调用完成并交付刚跑出的结果即可。下一次调用运行该候选后，若它胜过已接受基线（基线失败而候选通过，或都通过且 loss 更低）就成为接受版本，否则自动恢复基线快照。禁止追加经验，也禁止在交付前反复 RSI 到最优。Studio 自动同步，无需点击保存或应用。新会话首次调用会继承最新候选或回退结果及其有上限的历史，已有独立副本的会话保留自己的版本。
 
-RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，并按 flow revision 计算连续通过次数：一次 `flow_put` 全量重写会提升 revision、重新开始稳定性计数。`flow_rsi` 仍是投影工具——DeepSeek Flow 不执行工作流步骤。
+RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，包含评估记录、已接受基线和待运行候选。手动编辑与版本恢复会开启新基线；`action: "reset"` 清除历史。`flow_rsi` 仍是投影工具——DeepSeek Flow 不执行工作流步骤。
 
 ## 本地开发
 

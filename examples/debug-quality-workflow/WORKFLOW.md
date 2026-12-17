@@ -17,4 +17,4 @@ Use the current Session to verify a working implementation. Start each reached s
 
 ## Benchmark gate
 
-Require a successful build, passing tests and live evidence for the critical path and error states. If a check fails, report the failed run with its evidence. Record loss with `flow_rsi` and follow its decision.
+Require a successful build, passing tests and live evidence for the critical path and error states. If a check fails, report the failed run with its evidence. Run the workflow once and deliver the result; record loss, passed and evidence with one `flow_rsi` call, then prepare exactly one next-run candidate with `flow_put(candidate=true)` when `nextCall` asks for it. Never rerun or execute the candidate in the same invocation.

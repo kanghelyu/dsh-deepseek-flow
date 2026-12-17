@@ -17,7 +17,7 @@ description: >-
 
 ## Execution
 
-Read WORKFLOW.md from `flow_use`. The Session executes the graph. Pass the returned `revision` as `expected_revision`. Use the returned `id` as `flow_id` for `flow_progress` and `flow_rsi`, and as `id` for `flow_read` and `flow_evaluate`. For each reached node call `flow_progress(step_id, status="running")` and follow only the returned `step.content` from STEP.md. Report `done`, `failed` or `skipped` with evidence. Finish with `completed`, `failed` or `cancelled` without a step ID.
+Read WORKFLOW.md from `flow_use`. The Session executes the graph once to completion and delivers the result; never rewrite or rerun it to optimize inside the same invocation. Pass the returned `revision` as `expected_revision`. Use the returned `id` as `flow_id` for `flow_progress` and `flow_rsi`, and as `id` for `flow_read` and `flow_evaluate`. For each reached node call `flow_progress(step_id, status="running")` and follow only the returned `step.content` from STEP.md. Report `done`, `failed` or `skipped` with evidence. Finish with `completed`, `failed` or `cancelled` without a step ID.
 
 Use `flow_evaluate` with upstream results keyed by ID. A judgment step must emit a JSON Boolean. Conditions use `data.gateType` and `predicate` or `inputPredicates` (truthy, falsy, nonEmpty).
 
@@ -27,8 +27,10 @@ Use `flow_evaluate` with upstream results keyed by ID. A judgment step must emit
 
 ## Benchmark gate
 
-After each run call `flow_rsi` with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0, window 2. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow, even after stabilization.
+Run the invoked workflow once to completion and deliver its result; never rewrite or rerun it to optimize inside the same invocation. After the run call `flow_rsi` once with finite nonnegative loss, boolean passed and brief evidence. Missing evidence fails. Default loss is 1 - pass rate, target 0. If the user rejects the result, immediately record `action: "feedback"` with their issue against the relevant flow.
 
-- `iterate` requires a full rewrite via `flow_put`. Fix the cause across the workflow and affected steps, never append lessons. The rewrite saves and activates immediately. Reload the latest revision with `flow_use` and rerun within the task's limits. Never wait for a Studio save.
-- `confirm` keeps documents unchanged. Evaluate again with fresh evidence.
-- `stabilize` stops edits until inputs, materials or environment change.
+RSI prepares the NEXT run rather than looping through improvements in this one:
+
+- After `flow_rsi`, follow `nextCall` once to prepare a full rewrite as the next-run candidate: `flow_read(id, view="edit", expected_revision)`, then `flow_put(flow, expected_revision, candidate=true)` with the complete workflow and affected documents, and never append lessons or grow the prompt; make the rewrite shorter and clearer. Do not run the candidate now—finish and report the result already delivered.
+- On the next invocation the candidate is the active workflow and runs once. Its evaluation is compared with the accepted baseline: if it passes when the baseline failed, or both pass with lower loss, it becomes the accepted version. If it is worse or equal, fails, or is rejected by user feedback, the accepted baseline is restored automatically as a new revision.
+- The result of the run just completed is always delivered; do not wait for RSI or iterate until optimal. `flow_rsi` returns `recorded`, `promoted` or `rollback`; prepare one candidate for the next run after it. Manual edits and restores start a fresh baseline; `action: "reset"` clears history.
