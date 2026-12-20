@@ -2,6 +2,20 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.11.0] - 2026-12-21
+
+### Added
+
+- **Public Workflow Hub.** A new **Workflow Hub** panel browses the public `kanghelyu/deepseek-flow-hub` catalog from raw GitHub with a jsDelivr fallback. Users can search by name, tag, author or description, filter by category, inspect READMEs, versions, licenses, checksums and compatibility, and install or update a chosen release into the current Session.
+- **Checksum-verified, conflict-safe installs.** Downloads are limited by size, verified against index metadata and SHA-256, validated against the `deepseek-flow-workflow/1` protocol, and installed atomically. Updates require explicit overwrite confirmation when the local copy differs; installs are blocked by unsaved local changes. A successful install becomes the active workflow in the current Session and joins the normal DSF flow library.
+- **Opt-in reviewed publishing.** Publishing is off by default and only starts after the user opens **Publish**, ticks the explicit consent checkbox, confirms the package contains no secrets or private content, and clicks upload. The plugin authenticates with an existing GitHub CLI login (`gh auth login`) or the `DEEPSEEK_FLOW_GITHUB_TOKEN` environment variable, exports a sanitized portable package, opens a pull request against the public catalog, and lets users track their submissions and merged entries from Studio.
+- **Shared protocol and repository gates.** The public repository carries the workflow protocol, validator, build scripts, contribution/review/security policies, CODEOWNERS, issue/PR templates, a static catalog site and CI checks for package validity, checksum/size/index integrity, duplicate or downgrade releases and unsafe content. Three seed workflows are published.
+- **Regression coverage.** Added protocol, catalog, GitHub client, install transaction and HTTP service tests, plus a Playwright browser suite for the real Hub panel covering consent, failures, retries, overwrite, dirty-flow blocking, submission tracking, localization and mobile layout.
+
+### Changed
+
+- Package version is now `0.11.0`; documentation explains browsing, installing, opt-in publishing, review and privacy expectations.
+
 ## [0.10.0] - 2026-12-17
 
 ### Changed

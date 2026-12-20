@@ -44,6 +44,8 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 - **内置 Agent Skill**——随插件安装，说明全部工作流工具，包含紧凑的路由门/基准门契约与 RSI 规则，并提供可直接执行的 IF/ELSE 与布尔门示例。
 - **DSF Skill**——每份工作流同时是一个真正可调用的 DSH Skill：展示名以 `DSF-` 开头（例如 `DSF-Video Creator`），技术名是 `dsf-*` 小写短横线形式（`dsf-video-creator`）。生成的 `SKILL.md` 会把每个步骤映射到该步骤自己的 Markdown 文档，并带有明确的触发场景；在 `/` 菜单和 `flow_use` 中都能看到。同一个 Session 可以切换使用多个 DSF Skill，每次引用新 Skill 都会切换当前工作流与流程图。
 - **常驻 Skill 开关**——第一次打开 Studio 时会询问是否把 DeepSeek Flow 设为常驻 Skill。开启后，它的策略会注入每个模型步骤，并接管 `skill-creator` 这个名字，所有创建、修改技能的工作都直接交给 DeepSeek Flow，不再需要斜杠调用；常驻模式还会主动识别重复任务、反复纠正和固定多步骤流程并沉淀为 DSF Skill，不再等用户说“做成 skill”；一次性任务、外部实时连接数据和通用偏好不会被沉淀。之后可随时在 Studio 工具栏开关。
+- **公开工作流市场**——在 DeepSeek Flow 工具栏打开 **工作流市场**，即可浏览经过审核的社区工作流，查看 README、版本历史与兼容性，并把选定的版本安装到当前 Session。安装前会校验索引、字节数、SHA-256、协议与包元数据，全部通过后才会写入。静态目录托管在 [kanghelyu/deepseek-flow-hub](https://github.com/kanghelyu/deepseek-flow-hub)，无需账号即可浏览。
+- **明确授权的发布与审核**——上传默认关闭，也不会在后台自动进行。用户必须打开 **发布**、勾选明确的同意复选框、确认内容不含密钥或隐私信息，再点击上传。DeepSeek Flow 只导出可移植的工作流内容，向公开目录提交 Pull Request，并在 **我的提交** 中跟踪审核状态。只有 Pull Request 被合并后，该版本才会公开并可安装。
 
 ## 快速开始
 
@@ -241,6 +243,15 @@ DeepSeek Flow 把当前 Session 的执行进度投影到流程图上，但不变
 
 RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，包含评估记录、已接受基线和待运行候选。手动编辑与版本恢复会开启新基线；`action: "reset"` 清除历史。`flow_rsi` 仍是投影工具——DeepSeek Flow 不执行工作流步骤。
 
+## 公开工作流市场
+
+[DeepSeek Flow Hub](https://kanghelyu.github.io/deepseek-flow-hub/) 是 DeepSeek Flow 的公开工作流目录。插件优先从 GitHub raw 读取 `index.json`，不可用时回退到 jsDelivr 镜像。
+
+- **浏览与安装：**选择工作流和版本，查看简介、许可证、大小、校验和、兼容性提示与 README，再点击 **安装** 或 **更新**。新版本不会自动安装；覆盖本地已修改的工作流需要再次明确确认，当前流程有未保存修改时禁止安装。兼容的已安装副本会成为当前 Session 的活动工作流，进入工作流库，并可复制到其他 Session。
+- **发布（明确授权）：** **发布** 会说明将上传什么以及为什么需要授权。只有勾选同意复选框并点击上传按钮才会真正提交。插件使用已有的 GitHub CLI 登录（`gh auth login`）或 `DEEPSEEK_FLOW_GITHUB_TOKEN` 环境变量完成认证，然后创建分支和 Pull Request，不会把 GitHub Token 写入工作流数据。上传必须符合仓库的 `deepseek-flow-workflow/1` 协议，本地校验与目录 CI 使用同一套审核门槛。
+- **审核：**每个 Pull Request 都会经过目录 CI 的协议有效性、校验和与大小一致性、索引完整性、许可证元数据和危险内容检查。维护者合并前还会审核工作流、README 与来源。只有合并才会发布，没有机器人自动合并。可在 **我的提交** 中查看打开、已合并或已关闭的提交。
+- **隐私：**工作流包只包含工作流文档和图数据，不包含对话记录、工作区路径或凭据。请勿发布私密提示词、客户数据或密钥。请阅读[贡献指南](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/CONTRIBUTING.md)、[审核政策](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/REVIEW_POLICY.md)和[协议](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/PROTOCOL.md)。
+
 ## 本地开发
 
 克隆仓库并链接到 Web profile：
@@ -297,6 +308,8 @@ deepseek-flow/
 - **Session 改完文件后仍短暂出现“应用修改”：**等待 Studio 的文件来源兜底判定，或让 Agent 使用工作流 id 和当前 revision 调用 `flow_finalize_canvas`。
 - **Skill 工具返回空正文：**更新插件并重启 `dsh web`；当前版本已内置合法的 `skills/deepseek-flow/SKILL.md`，并会在 `skills` 服务就绪后注册。
 - **删除的工作流想找回：**托管工作区保存在 `deepseek-flow/trash/<日期>/`，把目录复制回 `workspaces/` 即可恢复文档；flow 定义可用导出的 JSON 重新 `flow_put` 导入。
+- **工作流市场不可用：**检查能否访问 `raw.githubusercontent.com` 与 jsDelivr 镜像，然后点击 **刷新**。安装仍只接受已合并目录索引中列出的版本。
+- **发布时提示需要登录 GitHub：**在运行 DeepSeek Harness 的机器上执行 `gh auth login`，或设置 `DEEPSEEK_FLOW_GITHUB_TOKEN`（需要能访问你的 fork 并向目录仓库提交 Pull Request 的细粒度令牌），然后重启宿主以继承该环境变量。插件不会索要 GitHub 密码。若无法访问目录仓库，请检查访问权限后重试。
 
 ## 卸载
 

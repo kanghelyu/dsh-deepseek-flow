@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -55,7 +55,7 @@ test("disk Markdown overrides node content when a flow is loaded", async () => {
 
 test("flow-first document policy keeps an explicit JSON prompt and disk-first remains opt-in", async () => {
   const { flow } = await fixture();
-  await writeFlowDocuments(flow);
+  const written = await writeFlowDocuments(flow);
   const stepPath = join(flow.docRoot, flow.docs["step-02"]);
   await writeFile(stepPath, "# 磁盘旧内容\n", "utf8");
   const changed = {
@@ -65,11 +65,13 @@ test("flow-first document policy keeps an explicit JSON prompt and disk-first re
       : node)
   };
 
-  const flowFirst = await loadFlowDocuments(changed, { policy: "prefer-flow" });
-  const diskFirst = await loadFlowDocuments(changed, { policy: "prefer-disk" });
+  const flowFirst = await loadFlowDocuments(changed, { policy: "prefer-flow", requireDocuments: true });
+  const diskFirst = await loadFlowDocuments(changed, { policy: "prefer-disk", requireDocuments: true });
 
   assert.equal(flowFirst.nodes.find((node) => node.id === "step-02").data.prompt, "# JSON 新内容");
   assert.equal(diskFirst.nodes.find((node) => node.id === "step-02").data.prompt, "# 磁盘旧内容");
+  assert.equal(flowFirst.workflowContent, written.workflowContent);
+  assert.equal(diskFirst.workflowContent, (await readFile(join(flow.docRoot, "WORKFLOW.md"), "utf8")).trimEnd());
 });
 
 test("generated step directories follow label changes while explicit document paths stay stable", async () => {
@@ -294,4 +296,53 @@ test("writeFlowDocuments skips unchanged files to avoid SSD write amplification"
   assert.equal((await stat(file)).mtimeMs, before);
   assert.equal(await writeIfChanged(file, "changed\n"), true);
   assert.notEqual((await stat(file)).mtimeMs, before);
+});
+
+test("document normalization avoids case-insensitive collisions during updates", async () => {
+  const root = await mkdtemp(join(process.cwd(), ".test-tmp", "df-doc-collision-"));
+  const graph = {
+    id: "collision-flow",
+    name: "Collision",
+    description: "Tests normalized document destinations",
+    nodes: [
+      { id: "a", kind: "agent", data: { label: "Old", prompt: "# A" } },
+      { id: "b", kind: "agent", data: { label: "Other", prompt: "# B" } }
+    ],
+    edges: [{ id: "ab", source: "a", target: "b" }],
+    workflowDoc: "WORKFLOW.md",
+    workflowContent: "# Collision\n",
+    docs: { a: "01-old/STEP.md", b: "custom-b/STEP.md" }
+  };
+  const previous = normalizeDocumentFlow(graph, { storageRoot: root, scope: "session-a" });
+  await writeFlowDocuments(previous);
+  const incoming = normalizeDocumentFlow({
+    ...graph,
+    nodes: graph.nodes.map((node) => node.id === "a"
+      ? { ...node, data: { ...node.data, label: "New" } }
+      : node),
+    docs: { a: "01-old/STEP.md", b: "01-New/STEP.md" }
+  }, { storageRoot: root, scope: "session-a", previousFlow: previous });
+
+  const destinations = Object.values(incoming.docs).map((value) => value.toLowerCase());
+  assert.equal(new Set(destinations).size, destinations.length);
+  assert.equal(incoming.docs.a, "01-new/STEP.md");
+  assert.notEqual(incoming.docs.b.toLowerCase(), incoming.docs.a.toLowerCase());
+  await writeFlowDocuments(incoming);
+});
+
+test("entry document checks respect prefer-disk versus prefer-flow policy", async () => {
+  const { flow } = await fixture();
+  const written = await writeFlowDocuments(flow);
+  await rm(join(written.docRoot, "WORKFLOW.md"));
+
+  await assert.rejects(
+    loadFlowDocuments(written, { policy: "prefer-disk", entryOnly: true }),
+    /Missing or empty WORKFLOW/
+  );
+  await assert.rejects(
+    loadFlowDocuments(written, { policy: "prefer-disk", requireDocuments: true }),
+    /Missing or empty WORKFLOW/
+  );
+  const fromRecord = await loadFlowDocuments(written, { policy: "prefer-flow", requireDocuments: true });
+  assert.equal(fromRecord.workflowContent, written.workflowContent);
 });

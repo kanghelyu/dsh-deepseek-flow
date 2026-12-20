@@ -15,7 +15,9 @@ const OFFLINE_MODULES = [
   "src/client/styles.js",
   "src/client/graph-model.js",
   "src/client/skill-menu.js",
-  "src/client/graph-canvas.js"
+  "src/client/graph-canvas.js",
+  "src/client/hub-copy.js",
+  "src/client/hub-panel.js"
 ];
 const REVISION_INPUTS = [...OFFLINE_MODULES, CLIENT_ENTRY, "package.json"];
 

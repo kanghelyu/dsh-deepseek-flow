@@ -1,0 +1,266 @@
+// Browser regression test for the real Workflow Hub panel. It bundles the
+// component with the in-memory Host fixture and drives it with headless Edge.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const outDir = path.join(root, ".tmp");
+await mkdir(outDir, { recursive: true });
+const bundlePath = path.join(outDir, "hub-ui-fixture.js");
+const screenshotPath = path.join(outDir, "hub-ui-smoke.png");
+await build({
+  entryPoints: [path.join(root, "scripts/hub-ui-fixture.jsx")],
+  bundle: true, format: "iife", platform: "browser", jsx: "automatic",
+  outfile: bundlePath, logLevel: "silent"
+});
+
+const browser = await chromium.launch({ channel: "msedge", headless: true });
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const pageErrors = [];
+const consoleErrors = [];
+page.on("pageerror", (error) => pageErrors.push(error.message));
+page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+let passed = 0;
+const step = async (name, fn) => {
+  try { await fn(); passed += 1; console.log(`ok ${passed} - ${name}`); }
+  catch (error) { console.error(`FAIL - ${name}`); throw error; }
+};
+const state = (name) => page.evaluate((key) => window.__state[key], name);
+const calls = (endpoint) => page.evaluate((name) => window.__state.calls.filter((item) => item.endpoint === name), endpoint);
+
+try {
+  await page.setContent("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body><div id='root'></div></body></html>");
+  await page.addScriptTag({ path: bundlePath });
+
+  await step("loads catalog and verifies the selected release", async () => {
+    await page.locator(".df-hub-detail-title").waitFor();
+    assert.equal(await page.locator(".df-hub-detail-title").innerText(), "Alpha Research Loop");
+    await page.locator(".df-hub-install").waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Update to v1.2.0" && !document.querySelector(".df-hub-install")?.disabled);
+    assert.equal(await page.locator(".df-hub-card").count(), 2);
+    assert.equal(await page.locator("[role=tab][aria-selected=true]").innerText(), "Discover");
+    const previewCalls = await calls("hubPreviewInstall");
+    assert.equal(previewCalls.at(-1).request.workflowId, "alpha-flow");
+    assert.equal(previewCalls.at(-1).request.version, "1.2.0");
+    assert.equal((await calls("hubCatalog"))[0].request.force, false);
+    const readme = await page.locator(".df-hub-readme").innerText();
+    assert.match(readme, /<img src=x/);
+    assert.equal(await page.locator(".df-hub-readme img, .df-hub-readme script").count(), 0);
+    assert.equal(await page.evaluate(() => window.__xss), undefined);
+    assert.equal(await page.locator(".df-hub-repo-link").getAttribute("href"), "https://github.com/kanghelyu/deepseek-flow-hub");
+  });
+
+  await step("filters by search and category", async () => {
+    await page.locator("#df-hub-search").fill("beta");
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-card").length === 1);
+    assert.equal(await page.locator(".df-hub-card-name").innerText(), "Beta Release Builder");
+    assert.match(await page.locator(".df-hub-count").innerText(), /^1 of 2 workflows$/);
+    await page.locator("#df-hub-search").fill("no-such-workflow");
+    await page.locator(".df-hub-list-empty").waitFor();
+    assert.match(await page.locator(".df-hub-list-empty").innerText(), /No workflows match/);
+    await page.locator("#df-hub-search").fill("");
+    await page.locator("#df-hub-category").selectOption("engineering");
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-card").length === 1);
+    assert.equal(await page.locator(".df-hub-card-name").innerText(), "Beta Release Builder");
+    await page.locator("#df-hub-category").selectOption("all");
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-card").length === 2);
+  });
+
+  await step("version switching shows the correct label and warnings", async () => {
+    await page.locator("#df-hub-version").selectOption("1.0.0");
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Reinstall this version" && !document.querySelector(".df-hub-install")?.disabled);
+    assert.equal((await calls("hubPreviewInstall")).at(-1).request.version, "1.0.0");
+    assert.match(await page.locator(".df-hub-warnings").innerText(), /Fixture preview warning/);
+    await page.locator("#df-hub-version").selectOption("1.2.0");
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Update to v1.2.0" && !document.querySelector(".df-hub-install")?.disabled);
+    assert.equal(await page.locator(".df-hub-warnings").count(), 0);
+  });
+
+  await step("explicit overwrite confirmation updates the installed copy", async () => {
+    await page.locator(".df-hub-install").click();
+    await page.locator("#df-hub-confirm-title").waitFor();
+    assert.match(await page.locator(".df-hub-confirm-body").innerText(), /currently installed at v1\.0\.0/);
+    await page.locator(".df-hub-confirm .is-primary").click();
+    await page.locator(".df-hub-banner.is-ok").waitFor();
+    assert.match(await page.locator(".df-hub-banner.is-ok").innerText(), /is installed in this Session/);
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Reinstall this version" && !document.querySelector(".df-hub-install")?.disabled);
+    const installCalls = await calls("hubInstall");
+    assert.equal(installCalls.length, 1);
+    assert.equal(installCalls[0].request.overwrite, true);
+    assert.equal(installCalls[0].request.expectedRevision, 3);
+    assert.equal(installCalls[0].request.overwriteToken, "fixture-docs:alpha-flow:3:1.0.0:false");
+    const installed = await state("installed");
+    assert.equal(installed.find((item) => item.workflowId === "alpha-flow").version, "1.2.0");
+    assert.equal(installed.find((item) => item.workflowId === "alpha-flow").revision, 4);
+    assert.ok((await state("installedEvents")).includes("ui:hub--alpha-flow"));
+  });
+
+  await step("dirty current flow blocks install without sending a request", async () => {
+    const before = (await calls("hubInstall")).length;
+    await page.evaluate(() => { window.__state.blockInstall = true; });
+    await page.locator(".df-hub-install").click();
+    await page.locator(".df-hub-confirm .is-primary").click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail .df-hub-banner.is-error")?.textContent.includes("Save or discard your changes"));
+    assert.equal((await calls("hubInstall")).length, before);
+    await page.evaluate(() => { window.__state.blockInstall = false; });
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Reinstall this version" && !document.querySelector(".df-hub-install")?.disabled);
+  });
+
+  await step("preview failure can be retried and a fresh install needs no overwrite", async () => {
+    await page.evaluate(() => { window.__state.failPreview = true; });
+    await page.locator(".df-hub-card", { hasText: "Beta Release Builder" }).click();
+    await page.locator(".df-hub-detail .df-hub-banner.is-error").waitFor();
+    assert.match(await page.locator(".df-hub-detail .df-hub-banner.is-error").innerText(), /Could not verify this package/);
+    await page.evaluate(() => { window.__state.failPreview = false; });
+    await page.locator(".df-hub-detail .df-hub-banner.is-error button").click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Install in this Session" && !document.querySelector(".df-hub-install")?.disabled);
+    await page.locator(".df-hub-install").click();
+    assert.equal(await page.locator("#df-hub-confirm-title").count(), 0);
+    await page.locator(".df-hub-banner.is-ok").waitFor();
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Reinstall this version" && !document.querySelector(".df-hub-install")?.disabled);
+    const installCalls = await calls("hubInstall");
+    assert.equal(installCalls.at(-1).request.workflowId, "beta-builder");
+    assert.equal(installCalls.at(-1).request.overwrite, false);
+    assert.equal((await state("installed")).find((item) => item.workflowId === "beta-builder").version, "2.0.0");
+  });
+
+  await step("publish is opt-in and requires the explicit unchecked-by-default consent", async () => {
+    await page.locator("#df-hub-tab-publish").click();
+    await page.locator("#df-hub-upload-readme").waitFor();
+    assert.match(await page.locator(".df-hub-upload-intro").innerText(), /Upload is off by default/);
+    assert.equal(await page.locator("#df-hub-upload-id").inputValue(), "my-local-flow");
+    assert.equal(await page.locator("#df-hub-upload-name").inputValue(), "My Local Flow");
+    assert.equal(await page.locator("#df-hub-upload-desc").inputValue(), "A local workflow ready for explicit review.");
+    assert.equal(await page.locator("#df-hub-upload-consent").isChecked(), false);
+    assert.equal(await page.locator(".df-hub-form button[type=submit]").isDisabled(), true);
+    assert.equal((await calls("hubUpload")).length, 0);
+    assert.match(await page.locator(".df-hub-prep-summary").innerText(), /3 nodes · 2 edges · 2 step documents/);
+    await page.locator("#df-hub-upload-tags").fill(" Research, evidence , research ");
+    await page.locator("#df-hub-upload-readme").fill("A detailed public README that explains inputs, outputs and requirements.");
+    await page.locator("#df-hub-upload-consent").check();
+    assert.equal(await page.locator(".df-hub-form button[type=submit]").isDisabled(), false);
+    const preparationsBeforeLanguageSwitch = (await calls("hubPrepareUpload")).length;
+    await page.evaluate(() => { window.__setLanguage("zh"); });
+    await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "公开工作流市场");
+    assert.equal(await page.locator(".df-hub-kicker").innerText(), "DEEPSEEK FLOW · 社区");
+    assert.equal(await page.locator("#df-hub-upload-id").inputValue(), "my-local-flow");
+    assert.equal(await page.locator("#df-hub-upload-name").inputValue(), "My Local Flow");
+    assert.equal(await page.locator("#df-hub-upload-desc").inputValue(), "A local workflow ready for explicit review.");
+    assert.equal(await page.locator("#df-hub-upload-tags").inputValue(), " Research, evidence , research ");
+    assert.equal(await page.locator("#df-hub-upload-readme").inputValue(), "A detailed public README that explains inputs, outputs and requirements.");
+    assert.equal(await page.locator("#df-hub-upload-consent").isChecked(), true);
+    assert.equal((await calls("hubPrepareUpload")).length, preparationsBeforeLanguageSwitch, "language switch must not rebuild the upload draft");
+    await page.evaluate(() => { window.__setLanguage("en"); });
+    await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "Public Workflow Hub");
+    assert.equal(await page.locator("#df-hub-upload-id").inputValue(), "my-local-flow");
+    assert.equal(await page.locator("#df-hub-upload-tags").inputValue(), " Research, evidence , research ");
+    assert.equal(await page.locator("#df-hub-upload-consent").isChecked(), true);
+  });
+
+  await step("upload error is recoverable and in-flight upload cannot be dismissed", async () => {
+    await page.evaluate(() => { window.__state.failUpload = true; });
+    await page.locator(".df-hub-form button[type=submit]").click();
+    await page.locator(".df-hub-form .df-hub-banner.is-error").waitFor();
+    const authErrorText = await page.locator(".df-hub-form .df-hub-banner.is-error").innerText();
+    assert.match(authErrorText, /GitHub authentication is required/);
+    assert.doesNotMatch(authErrorText, /No files were sent/);
+    assert.equal(await page.locator(".df-hub-upload-success").count(), 0);
+    const forcesBeforeStaleUpload = (await state("catalogForces")).length;
+    await page.evaluate(() => { window.__state.failUploadCode = "HUB_INDEX_CHANGED"; });
+    await page.locator(".df-hub-form button[type=submit]").click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-form .df-hub-banner.is-error")?.textContent.includes("public catalog changed while you were working"));
+    assert.equal((await state("catalogForces")).length, forcesBeforeStaleUpload + 1, "an index conflict must refresh the catalog");
+    assert.equal(await page.locator("#df-hub-upload-readme").inputValue(), "A detailed public README that explains inputs, outputs and requirements.");
+    assert.equal(await page.locator("#df-hub-upload-consent").isChecked(), true);
+    await page.evaluate(() => { window.__state.failUploadCode = null; });
+    await page.evaluate(() => { window.__state.failUpload = false; window.__state.unrecordedUpload = true; window.__state.uploadDelay = 650; });
+    await page.locator(".df-hub-form button[type=submit]").click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-close")?.disabled === true);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(120);
+    assert.equal(await page.locator("#df-hub-title").count(), 1);
+    await page.locator(".df-hub-success-title, .df-hub-success h3").waitFor({ timeout: 5000 });
+    assert.match(await page.locator(".df-hub-success h3").innerText(), /Pull request opened for review/);
+    const uploadCalls = await calls("hubUpload");
+    assert.equal(uploadCalls.at(-1).request.consent, true);
+    assert.equal(uploadCalls.at(-1).request.flowId, "flow-1");
+    assert.equal(uploadCalls.at(-1).request.metadata.workflowId, "my-local-flow");
+    assert.deepEqual(uploadCalls.at(-1).request.metadata.tags, ["research", "evidence"]);
+    assert.match(uploadCalls.at(-1).request.metadata.readme, /detailed public README/);
+    assert.equal((await state("submissions"))[0].status, "pending");
+    assert.equal(await page.locator(".df-hub-success a").getAttribute("href"), "https://github.com/kanghelyu/deepseek-flow-hub/pull/42");
+    assert.match(await page.locator(".df-hub-success .df-hub-banner.is-warn").innerText(), /could not be saved locally/);
+  });
+
+  await step("submission statuses load, recover from errors and merged entries refresh the catalog", async () => {
+    await page.getByRole("button", { name: "View submission status" }).click();
+    await page.locator("#df-hub-pane-submissions").waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-sub-card").length === 2);
+    assert.match(await page.locator(".df-hub-sub-card").first().innerText(), /In review/);
+    assert.match(await page.locator(".df-hub-sub-card").last().innerText(), /Merged/);
+    await page.evaluate(() => { window.__state.failSubmissions = true; });
+    await page.getByRole("button", { name: "Refresh statuses" }).click();
+    await page.waitForFunction(() => document.querySelector("#df-hub-pane-submissions .df-hub-banner.is-warn")?.textContent.includes("Some statuses could not be refreshed"));
+    await page.evaluate(() => { window.__state.failSubmissions = false; });
+    await page.locator("#df-hub-pane-submissions .df-hub-banner.is-warn button").click();
+    await page.waitForFunction(() => !document.querySelector("#df-hub-pane-submissions .df-hub-banner.is-warn"));
+    const forcesBefore = (await state("catalogForces")).length;
+    await page.getByRole("button", { name: "Refresh catalog" }).click();
+    await page.locator("#df-hub-pane-browse").waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-card").length === 2);
+    assert.equal((await state("catalogForces")).length, forcesBefore + 1);
+  });
+
+  await step("language can switch to Chinese without remounting", async () => {
+    await page.evaluate(() => { window.__setLanguage("zh"); });
+    await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "公开工作流市场");
+    assert.equal(await page.locator("#df-hub-tab-publish").innerText(), "发布");
+    assert.equal(await page.locator("#df-hub-tab-submissions").innerText(), "我的提交");
+    await page.evaluate(() => { window.__setLanguage("en"); });
+    await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "Public Workflow Hub");
+  });
+
+  await step("close, initial catalog error and retry work", async () => {
+    await page.locator(".df-hub-close").click();
+    await page.locator("#closed").waitFor();
+    assert.equal(await page.locator("#df-hub-title").count(), 0);
+    await page.evaluate(() => { window.__state.failCatalog = true; window.__setOpen(true); });
+    await page.locator(".df-hub-state-error").waitFor();
+    assert.match(await page.locator(".df-hub-state-error").innerText(), /Could not load the public catalog/);
+    await page.evaluate(() => { window.__state.failCatalog = false; });
+    await page.locator(".df-hub-state-error button").click();
+    await page.locator(".df-hub-detail-title").waitFor();
+    await page.waitForFunction(() => document.querySelector(".df-hub-install") && !document.querySelector(".df-hub-install")?.disabled);
+    assert.equal(await page.locator(".df-hub-detail-title").innerText(), "Alpha Research Loop");
+  });
+
+  await step("mobile layout has no horizontal overflow and screenshots are captured", async () => {
+    await page.setViewportSize({ width: 700, height: 820 });
+    await page.waitForTimeout(150);
+    const overflow = await page.evaluate(() => {
+      const dialog = document.querySelector(".df-hub-dialog");
+      const body = document.querySelector(".df-hub-body");
+      return {
+        page: document.documentElement.scrollWidth - window.innerWidth,
+        dialog: dialog.scrollWidth - dialog.clientWidth,
+        body: body.scrollWidth - body.clientWidth
+      };
+    });
+    assert.ok(overflow.page <= 1, `page overflow ${overflow.page}`);
+    assert.ok(overflow.dialog <= 1, `dialog overflow ${overflow.dialog}`);
+    assert.ok(overflow.body <= 1, `body overflow ${overflow.body}`);
+    const columns = await page.locator(".df-hub-browse").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+    assert.equal(columns, 1);
+    await page.screenshot({ path: screenshotPath, fullPage: false });
+  });
+
+  assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(consoleErrors, [], `console errors: ${consoleErrors.join("; ")}`);
+  console.log(JSON.stringify({ ok: true, steps: passed, screenshot: screenshotPath }));
+} finally {
+  await browser.close();
+}

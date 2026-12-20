@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.10.0 (Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
+> Version: 0.11.0 (Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, plus Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---

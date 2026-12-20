@@ -38,6 +38,8 @@ import {
 } from "./graph-model.js";
 import { styles } from "./styles.js";
 import { flowSkillSource } from "./skill-menu.js";
+import { HubPanel } from "./hub-panel.js";
+import { hubCopy } from "./hub-copy.js";
 
 
 function loadPositionOverrides(flowId) {
@@ -278,6 +280,7 @@ function Studio({ connection, sessionId, language }) {
   const [persistedTopologySignature, setPersistedTopologySignature] = useState("");
   const [deleteFlowConfirm, setDeleteFlowConfirm] = useState(false);
   const [deleteFlowBusy, setDeleteFlowBusy] = useState(false);
+  const [hubOpen, setHubOpen] = useState(false);
   // 带未应用拓扑草稿时切换工作流需要显式丢弃确认。
   const [switchFlowTarget, setSwitchFlowTarget] = useState(null);
   // 文档路径输入采用「草稿 + 失焦/回车提交」：避免逐键触发整条保存链路和目录搬运。
@@ -2094,6 +2097,32 @@ function Studio({ connection, sessionId, language }) {
     }
   };
 
+  const hubCall = useCallback((endpoint, request) => remoteCall(connection, `dflow/${endpoint}`, { request }), [connection]);
+  const hubUploadFlows = useMemo(() => flows.filter((flow) => flow.sessionId === sessionId), [flows, sessionId]);
+
+  const handleHubInstalled = async (installedFlow) => {
+    if (!installedFlow?.id) return;
+    const items = await remoteCall(connection, "dflow/list", { sessionId }).catch(() => null);
+    if (Array.isArray(items)) {
+      setFlows(items);
+      flowMetaSnapshotRef.current = flowMetaSnapshot(items);
+    }
+    const history = await remoteCall(connection, "dflow/allFlows", { sessionId }).catch(() => null);
+    if (Array.isArray(history)) setAllFlows(history);
+    const fresh = (Array.isArray(items) ? items.find((item) => item.id === installedFlow.id) : null) ?? installedFlow;
+    if (installedFlow.id === currentIdRef.current) {
+      // The Hub never overwrites a dirty current workflow: beforeInstall blocks
+      // that case. Replace the in-memory copy and discard any stale local draft
+      // so a reload cannot resurrect an older revision over the new package.
+      remoteCall(connection, "dflow/draftClear", { sessionId, flowId: installedFlow.id }).catch(() => {});
+      showFlow(fresh);
+      setDirty(false);
+      setMessage(t.saved);
+      return;
+    }
+    await selectFlow(installedFlow.id);
+  };
+
   const toolbar = React.createElement("div", { className: "df-toolbar" },
     React.createElement("details", {
       className: "df-file-menu",
@@ -2189,6 +2218,10 @@ function Studio({ connection, sessionId, language }) {
         setInspectorOpen((value) => !value);
       }
     }, t.editorPanel),
+    React.createElement("button", {
+      type: "button", className: "df-btn is-ghost", "data-df-action": "open-hub",
+      title: hubCopy(language).entryTitle, onClick: () => setHubOpen(true)
+    }, studioWidth < 900 ? hubCopy(language).entryShort : hubCopy(language).entry),
     React.createElement("span", { className: "df-toolbar__spacer" }),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.undo} · Ctrl/Cmd+Z`, "aria-label": t.undo, onClick: undoGraph }, "↶"),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.redo} · Ctrl/Cmd+Shift+Z`, "aria-label": t.redo, onClick: redoGraph }, "↷"),
@@ -3012,6 +3045,19 @@ function Studio({ connection, sessionId, language }) {
         setMessage(t.saved);
         refreshRef.current?.();
       }
+    }),
+    hubOpen && React.createElement(HubPanel, {
+      call: hubCall,
+      language,
+      sessionId,
+      initialFlowId: currentId,
+      flows: hubUploadFlows,
+      onClose: () => setHubOpen(false),
+      onInstalled: handleHubInstalled,
+      // Installing makes the imported flow active in this Session. Never let
+      // that happen while the current flow still has unsaved documents, a
+      // debounce timer or an unapplied topology draft.
+      beforeInstall: () => !(dirty || topologyDirty || documentTimerRef.current)
     })
   );
 }

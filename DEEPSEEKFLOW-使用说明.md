@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.10.0
+> 版本：0.11.0
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -16,7 +16,7 @@
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境）：
-dsh plugin --profile web add "file:/path/to/deepseek-flow-0.10.0.tgz"
+dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.0.tgz"
 ```
 
 ### 第 2 步：重启 dsh web

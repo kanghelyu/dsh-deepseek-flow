@@ -44,6 +44,8 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 - **A bundled Agent Skill** — installs with the plugin, documents every workflow tool, carries compact routing/benchmark-gate contracts and RSI rules, and includes executable IF/ELSE and Boolean-gate examples.
 - **DSF Skills** — every workflow is also a real invocable DSH Skill: display name `DSF-*` (for example `DSF-Video Creator`), lowercase technical name `dsf-*` (`dsf-video-creator`). Its generated `SKILL.md` maps each step to that step's own Markdown document and carries explicit trigger context; entries appear in the `/` menu and through `flow_use`. Multiple DSF Skills can be used in one Session: each new skill invocation switches the active workflow and diagram.
 - **Resident Skill switch** — on the first Studio visit, choose whether DeepSeek Flow becomes the resident Skill. When enabled, its policy is injected into every model step and the `skill-creator` name is taken over by DeepSeek Flow, so creating or editing any skill goes through DeepSeek Flow without a slash command. Proactive capture turns repeatable work, recurring corrections, and fixed multi-step procedures into DSF Skills without waiting for “make it a skill”; one-off tasks, live connector data, and universal preferences are not captured. Toggle it from the Studio toolbar at any time.
+- **Public Workflow Hub** — open **Workflow Hub** in the DeepSeek Flow toolbar to browse reviewed community workflows, inspect their README, version history and compatibility, and install a chosen release into the current Session. Installation verifies the index, size, SHA-256, protocol and package metadata before writing anything. The static catalog lives at [kanghelyu/deepseek-flow-hub](https://github.com/kanghelyu/deepseek-flow-hub) and is readable without an account.
+- **Opt-in publishing with review** — uploading is off by default and never runs in the background. A user must open **Publish**, tick the explicit consent checkbox, confirm that no secrets or private content are included, and start the upload. DeepSeek Flow exports only portable workflow content, opens a pull request against the public catalog, and tracks its review status under **My submissions**. A merged pull request is required before a release becomes installable.
 
 ## Quick start
 
@@ -241,6 +243,15 @@ Open **RSI** to review the five most recent evaluations, including user feedback
 
 Progress lives under the plugin's `ui-state/runs-<session>.json` file and persists across Studio reloads. It contains only step status, timestamps, and short notes: no conversation transcript, no workflow execution engine, and no execution history browser.
 
+## Public Workflow Hub
+
+The [DeepSeek Flow Hub](https://kanghelyu.github.io/deepseek-flow-hub/) is a public catalog of reviewed workflow packages for DeepSeek Flow. The plugin reads `index.json` from GitHub raw and falls back to the jsDelivr mirror when needed.
+
+- **Browse and install:** choose a workflow and a release, review the description, license, size, checksum, compatibility warnings and README, then click **Install** or **Update**. A newer release is never installed automatically. Overwriting a locally changed workflow requires an explicit confirmation, and installing is blocked while the current flow has unsaved changes. A compatible installed copy becomes the active workflow in the current Session, joins the flow library, and can be copied to another Session.
+- **Publish (opt-in):** **Publish** shows what will be uploaded and why. Nothing is uploaded unless the consent checkbox is ticked and the upload button is pressed. The plugin authenticates with an existing GitHub CLI login (`gh auth login`) or the `DEEPSEEK_FLOW_GITHUB_TOKEN` environment variable, then creates a branch and pull request in the public catalog. It does not store your GitHub token in workflow data. Workflow uploads must conform to the repository's `deepseek-flow-workflow/1` protocol; the same validator and review gates run locally and in the catalog CI.
+- **Review:** every pull request is checked by the catalog's CI workflow for protocol validity, checksum and size consistency, index integrity, licensing metadata and unsafe content. Maintainers review the workflow, its README and its provenance before merging. Merging is the publication event; no bot auto-merges submissions. You can follow open, merged or closed submissions under **My submissions**.
+- **Privacy:** packages contain workflow documents and graph data, not conversation transcripts, workspace paths or credentials. Do not publish private prompts, customer data or secrets. Read the [contribution guide](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/CONTRIBUTING.md), [review policy](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/REVIEW_POLICY.md) and [protocol](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/PROTOCOL.md).
+
 ## Local development
 
 Clone the repository and link it into your Web profile:
@@ -298,6 +309,8 @@ Quality safeguards include automated contract and behavior tests covering graph 
 - **Apply changes appears after a Session file edit:** wait briefly for Studio's file-origin fallback, or ask the Agent to call `flow_finalize_canvas` with the workflow id and current revision.
 - **The Skill tool returns an empty body:** update the plugin and restart `dsh web`; current releases bundle a valid `skills/deepseek-flow/SKILL.md` and register it after the `skills` service is ready.
 - **Recovering a deleted workflow:** managed workspaces are kept under `deepseek-flow/trash/<date>/`; copy the directory back into `workspaces/` to restore the documents, then re-import the flow JSON with `flow_put`.
+- **Workflow Hub is unavailable:** check your network connection to `raw.githubusercontent.com` and the jsDelivr mirror, then click **Refresh**. Installing still requires a release listed in the merged catalog index.
+- **Publishing says GitHub sign-in is required:** run `gh auth login` on the machine hosting DeepSeek Harness, or set `DEEPSEEK_FLOW_GITHUB_TOKEN` (a fine-grained token with access to your fork and pull requests against the catalog), then restart the host so it inherits the variable. The plugin never asks for your GitHub password. If the catalog repository cannot be reached, check your access and try again.
 
 ## Uninstall
 

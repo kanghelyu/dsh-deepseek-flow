@@ -3,3 +3,4 @@ node_modules/
 .DS_Store
 qa/ui-preview-*.svg
 .test-tmp/
+.tmp/

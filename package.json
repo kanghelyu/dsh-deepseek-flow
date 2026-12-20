@@ -1,7 +1,7 @@
 {
   "name": "deepseek-flow",
-  "version": "0.10.0",
-  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with DSF-* Skills, live Studio run progress, recoverable version history, next-run candidate RSI with automatic rollback, executable Boolean gates, and an optional resident Skill mode.",
+  "version": "0.11.0",
+  "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with a review-gated public Workflow Hub, DSF-* Skills, live Studio run progress, recoverable version history, next-run candidate RSI, executable Boolean gates, and an optional resident Skill mode.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -63,6 +63,7 @@
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:harness": "node scripts/build.mjs && node scripts/harness-e2e.mjs",
+    "test:hub-ui": "node scripts/hub-ui-smoke.mjs",
     "smoke": "node scripts/client-smoke.mjs",
     "check": "node --test test/*.test.mjs && node scripts/build.mjs && node scripts/client-smoke.mjs"
   },
