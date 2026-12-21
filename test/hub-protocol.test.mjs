@@ -7,6 +7,7 @@ import test from "node:test";
 import { createScaffoldFlow, loadFlowDocuments, normalizeDocumentFlow, writeFlowDocuments } from "../lib/document-workflow.js";
 import {
   HUB_PROTOCOL,
+  HUB_LICENSES,
   assertHubIndex,
   assertWorkflowPackage,
   buildHubIndex,
@@ -85,6 +86,16 @@ test("shared protocol builds a portable, deterministic package from one workflow
   assert.equal(text, packageText(JSON.parse(text)));
   assert.equal(text, `${stableStringify(pkg, 2)}\n`);
   assert.deepEqual(JSON.parse(text), pkg);
+});
+
+test("MITNC-1.0 is the first allowed license and builds a valid package", async () => {
+  const { flow } = await fixture();
+  assert.deepEqual(HUB_LICENSES, ["MITNC-1.0", "MIT", "Apache-2.0", "CC-BY-4.0"]);
+  assert.deepEqual(validateUploadMetadata(metadata({ license: "MITNC-1.0" })), []);
+  const pkg = packageFor(flow, { license: "MITNC-1.0" });
+  assert.equal(pkg.license, "MITNC-1.0");
+  assert.deepEqual(validateWorkflowPackage(pkg), []);
+  assert.throws(() => packageFor(flow, { license: "MIT-NC" }), /license/);
 });
 
 test("protocol rejects an entry document that would overwrite SKILL.md", async () => {

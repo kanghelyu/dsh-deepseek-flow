@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.11.0
+> 版本：0.11.1（项目采用 MITNC-1.0 许可证，工作流发布默认选择 MITNC-1.0）
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -16,7 +16,7 @@
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境）：
-dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.0.tgz"
+dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.1.tgz"
 ```
 
 ### 第 2 步：重启 dsh web
@@ -217,4 +217,4 @@ pnpm run build
 
 ---
 
-MIT · 社区项目，与 DeepSeek 无关
+MITNC-1.0（MIT + NO CLAUDE，禁止 Claude 及 Anthropic 关联方使用）· 社区项目，与 DeepSeek 无关。详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。

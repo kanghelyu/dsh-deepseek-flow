@@ -1,8 +1,8 @@
 {
   "name": "deepseek-flow",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with a review-gated public Workflow Hub, DSF-* Skills, live Studio run progress, recoverable version history, next-run candidate RSI, executable Boolean gates, and an optional resident Skill mode.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kanghelyu/dsh-deepseek-flow.git"
@@ -40,6 +40,7 @@
     "DEEPSEEKFLOW-使用说明.md",
     "CHANGELOG.md",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "cordis.patch.yml"
   ],
   "dsh": {

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/kanghelyu/dsh-deepseek-flow/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/kanghelyu/dsh-deepseek-flow?style=flat-square&amp;logo=github&amp;label=release"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="DeepSeek Harness Web plugin" src="https://img.shields.io/badge/DeepSeek_Harness-Web_Plugin-4F46E5?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MITNC-1.0 license" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
 </p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
@@ -249,6 +249,7 @@ The [DeepSeek Flow Hub](https://kanghelyu.github.io/deepseek-flow-hub/) is a pub
 
 - **Browse and install:** choose a workflow and a release, review the description, license, size, checksum, compatibility warnings and README, then click **Install** or **Update**. A newer release is never installed automatically. Overwriting a locally changed workflow requires an explicit confirmation, and installing is blocked while the current flow has unsaved changes. A compatible installed copy becomes the active workflow in the current Session, joins the flow library, and can be copied to another Session.
 - **Publish (opt-in):** **Publish** shows what will be uploaded and why. Nothing is uploaded unless the consent checkbox is ticked and the upload button is pressed. The plugin authenticates with an existing GitHub CLI login (`gh auth login`) or the `DEEPSEEK_FLOW_GITHUB_TOKEN` environment variable, then creates a branch and pull request in the public catalog. It does not store your GitHub token in workflow data. Workflow uploads must conform to the repository's `deepseek-flow-workflow/1` protocol; the same validator and review gates run locally and in the catalog CI.
+- **License choice:** the publish form defaults to `MITNC-1.0` (MIT + NO CLAUDE). Authors may instead choose `MIT`, `Apache-2.0` or `CC-BY-4.0` for their own workflow. The declared license and its full text must be included in the package README before upload.
 - **Review:** every pull request is checked by the catalog's CI workflow for protocol validity, checksum and size consistency, index integrity, licensing metadata and unsafe content. Maintainers review the workflow, its README and its provenance before merging. Merging is the publication event; no bot auto-merges submissions. You can follow open, merged or closed submissions under **My submissions**.
 - **Privacy:** packages contain workflow documents and graph data, not conversation transcripts, workspace paths or credentials. Do not publish private prompts, customer data or secrets. Read the [contribution guide](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/CONTRIBUTING.md), [review policy](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/REVIEW_POLICY.md) and [protocol](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/PROTOCOL.md).
 
@@ -320,4 +321,6 @@ dsh plugin --profile web remove deepseek-flow
 
 ## License
 
-[MIT](LICENSE). Community project; not affiliated with DeepSeek.
+[MITNC-1.0](./LICENSE) — the MIT + NO CLAUDE License (`LicenseRef-MITNC-1.0`). It grants MIT-style permissions to everyone except Anthropic and its affiliates and excludes Claude and Anthropic-operated automated systems from using the Work. This is a source-available license, not an OSI-approved open-source license. Copyright © 2026 kanghelyu.
+
+Third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md). Community project; not affiliated with DeepSeek.

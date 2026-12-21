@@ -135,6 +135,11 @@ try {
     assert.equal(await page.locator("#df-hub-upload-id").inputValue(), "my-local-flow");
     assert.equal(await page.locator("#df-hub-upload-name").inputValue(), "My Local Flow");
     assert.equal(await page.locator("#df-hub-upload-desc").inputValue(), "A local workflow ready for explicit review.");
+    assert.equal(await page.locator("#df-hub-upload-license").inputValue(), "MITNC-1.0");
+    assert.deepEqual(
+      await page.locator("#df-hub-upload-license option").allTextContents(),
+      ["MITNC-1.0", "MIT", "Apache-2.0", "CC-BY-4.0"],
+    );
     assert.equal(await page.locator("#df-hub-upload-consent").isChecked(), false);
     assert.equal(await page.locator(".df-hub-form button[type=submit]").isDisabled(), true);
     assert.equal((await calls("hubUpload")).length, 0);
@@ -189,6 +194,7 @@ try {
     assert.equal(uploadCalls.at(-1).request.consent, true);
     assert.equal(uploadCalls.at(-1).request.flowId, "flow-1");
     assert.equal(uploadCalls.at(-1).request.metadata.workflowId, "my-local-flow");
+    assert.equal(uploadCalls.at(-1).request.metadata.license, "MITNC-1.0");
     assert.deepEqual(uploadCalls.at(-1).request.metadata.tags, ["research", "evidence"]);
     assert.match(uploadCalls.at(-1).request.metadata.readme, /detailed public README/);
     assert.equal((await state("submissions"))[0].status, "pending");

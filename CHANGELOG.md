@@ -2,6 +2,14 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.11.1] - 2026-12-21
+
+### Changed
+
+- **Project license is now MITNC-1.0 (MIT + NO CLAUDE).** The plugin, hub repository and seed workflow packages are licensed under `LicenseRef-MITNC-1.0`, which adds a NO CLAUDE exclusion to MIT-style permissions. Upstream MIT components remain under MIT in `THIRD_PARTY_NOTICES.md`. This is a source-available license, not an OSI-approved open-source license.
+- **Workflow publishing defaults to MITNC-1.0.** The Publish form now offers `MITNC-1.0` first (default) while retaining `MIT`, `Apache-2.0` and `CC-BY-4.0` for authors who prefer them. The catalog protocol accepts `MITNC-1.0` and ships its full text in `LICENSES/MITNC-1.0.txt`.
+- **Seed workflows 1.0.1.** The three public seed workflows now declare `MITNC-1.0` and require plugin `0.11.1` or newer. Upgrade before browsing the updated catalog with an older client.
+
 ## [0.11.0] - 2026-12-21
 
 ### Added

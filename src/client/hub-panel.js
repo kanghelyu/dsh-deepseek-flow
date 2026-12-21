@@ -10,6 +10,7 @@ import { hubCopy, hubErrorText, isHubCatalogStale } from "./hub-copy.js";
 // React before the entry module has initialized it.
 function e(...args) { return React.createElement(...args); }
 const HUB_REPOSITORY_URL = "https://github.com/kanghelyu/deepseek-flow-hub";
+const HUB_LICENSE_OPTIONS = ["MITNC-1.0", "MIT", "Apache-2.0", "CC-BY-4.0"];
 
 function formatDate(value, language) {
   if (!value) return "—";
@@ -43,7 +44,7 @@ function defaultUploadForm(prep) {
     description: String(prep.descriptionSuggestion ?? "").slice(0, 280),
     category: "general",
     tags: "",
-    license: "MIT",
+    license: HUB_LICENSE_OPTIONS[0],
     authorName: "",
     readme: "",
     consent: false
@@ -779,7 +780,7 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onCl
               e("div", { className: "df-hub-field" },
                 e("label", { htmlFor: "df-hub-upload-license" }, copy.license),
                 e("select", { id: "df-hub-upload-license", value: uploadForm.license, disabled: uploading, onChange: updateField("license") },
-                  ["MIT", "Apache-2.0", "CC-BY-4.0"].map((item) => e("option", { key: item, value: item }, item)))
+                  HUB_LICENSE_OPTIONS.map((item) => e("option", { key: item, value: item }, item)))
               ),
               e("div", { className: "df-hub-field" },
                 e("label", { htmlFor: "df-hub-upload-author" }, copy.authorName),

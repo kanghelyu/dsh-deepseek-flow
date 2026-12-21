@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/kanghelyu/dsh-deepseek-flow/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/kanghelyu/dsh-deepseek-flow?style=flat-square&amp;logo=github&amp;label=release"></a>
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="DeepSeek Harness Web 插件" src="https://img.shields.io/badge/DeepSeek_Harness-Web_Plugin-4F46E5?style=flat-square"></a>
-  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-0EA5E9?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MITNC-1.0 许可证" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
@@ -250,6 +250,7 @@ RSI 历史按 Session 保存在 `ui-state/rsi-<session>.json`，包含评估记�
 - **浏览与安装：**选择工作流和版本，查看简介、许可证、大小、校验和、兼容性提示与 README，再点击 **安装** 或 **更新**。新版本不会自动安装；覆盖本地已修改的工作流需要再次明确确认，当前流程有未保存修改时禁止安装。兼容的已安装副本会成为当前 Session 的活动工作流，进入工作流库，并可复制到其他 Session。
 - **发布（明确授权）：** **发布** 会说明将上传什么以及为什么需要授权。只有勾选同意复选框并点击上传按钮才会真正提交。插件使用已有的 GitHub CLI 登录（`gh auth login`）或 `DEEPSEEK_FLOW_GITHUB_TOKEN` 环境变量完成认证，然后创建分支和 Pull Request，不会把 GitHub Token 写入工作流数据。上传必须符合仓库的 `deepseek-flow-workflow/1` 协议，本地校验与目录 CI 使用同一套审核门槛。
 - **审核：**每个 Pull Request 都会经过目录 CI 的协议有效性、校验和与大小一致性、索引完整性、许可证元数据和危险内容检查。维护者合并前还会审核工作流、README 与来源。只有合并才会发布，没有机器人自动合并。可在 **我的提交** 中查看打开、已合并或已关闭的提交。
+- **许可证选择：**发布表单默认选择 `MITNC-1.0`（MIT + NO CLAUDE，禁止 Claude 及 Anthropic 关联方使用）。作者也可以为自己的工作流选择 `MIT`、`Apache-2.0` 或 `CC-BY-4.0`。上传前，README 必须写明所选许可证并包含其完整文本。
 - **隐私：**工作流包只包含工作流文档和图数据，不包含对话记录、工作区路径或凭据。请勿发布私密提示词、客户数据或密钥。请阅读[贡献指南](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/CONTRIBUTING.md)、[审核政策](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/REVIEW_POLICY.md)和[协议](https://github.com/kanghelyu/deepseek-flow-hub/blob/main/PROTOCOL.md)。
 
 ## 本地开发
@@ -319,4 +320,6 @@ dsh plugin --profile web remove deepseek-flow
 
 ## 许可证
 
-[MIT](LICENSE)。社区项目，与 DeepSeek 无隶属关系。
+[MITNC-1.0](./LICENSE) — MIT + NO CLAUDE 许可证（`LicenseRef-MITNC-1.0`）。它在 MIT 式授权的基础上，排除 Anthropic 及其关联方，并禁止 Claude 及 Anthropic 运营的自动化系统使用本作品。这是源码可用许可证，不是 OSI 认可的开源许可证。版权 © 2026 kanghelyu。
+
+第三方组件保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。社区项目，与 DeepSeek 无隶属关系。
