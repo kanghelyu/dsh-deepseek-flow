@@ -2,6 +2,13 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.11.2] - 2026-12-21
+
+### Changed
+
+- **Workflow Hub is embedded in Studio.** The Hub is no longer a separate modal window. A compact **Studio / Workflow Hub** switch in the DeepSeek Flow toolbar swaps the full workspace view in place, so the market uses no extra window or overlay and leaves more room for workflow results.
+- **Hub state survives view switches.** After its first visit, the Hub stays mounted while Studio is active, preserving the selected workflow, search and filters, submission tab and any unfinished publish form. While the Hub is open, Studio is hidden and its keyboard shortcuts are suspended; while an install or upload is in flight, the switch to Studio is temporarily disabled with a visible busy hint.
+
 ## [0.11.1] - 2026-12-21
 
 ### Changed

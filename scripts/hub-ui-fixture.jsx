@@ -2,15 +2,14 @@
 // HubPanel and exercises its UI against an in-memory mock of the Host RPCs.
 import React, { useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { HubPanel } from "../src/client/hub-panel.js";
+import { HubPanel, HubViewSwitch } from "../src/client/hub-panel.js";
 import { styles } from "../src/client/styles.js";
 
 const style = document.createElement("style");
 style.textContent = styles + `
 :root{--dsw-alias-border-l1:#d0d5dd;--dsw-alias-border-l2:#98a2b3;--dsw-alias-bg-base:#f5f6f8;--dsw-alias-bg-layer-1:#ffffff;--dsw-alias-bg-layer-2:#f2f4f7;--dsw-alias-brand-primary:#4d6bfe;--dsw-alias-state-business-primary:#4d6bfe;--dsw-alias-label-primary-inverse:#ffffff;--dsw-alias-label-primary:#101828;--dsw-alias-label-secondary:#475467;--dsw-alias-state-success-primary:#067647;--dsw-alias-state-warn-primary:#b54708;--dsw-alias-state-error-primary:#b42318}
 html,body,#root{margin:0;height:100%;background:#f5f6f8}
-#reopen{position:fixed;top:10px;left:10px;z-index:0;display:none}
-#closed{position:fixed;top:18px;left:18px}
+#studio-canvas{padding:20px;color:#475467}
 `;
 document.head.append(style);
 
@@ -135,26 +134,52 @@ const call = async (endpoint, request = {}) => {
 const localFlows = [{ id: "flow-1", sessionId: "sess-1", name: "My Local Flow" }];
 
 function App() {
-  const [open, setOpen] = useState(true);
+  const [view, setView] = useState("hub");
+  const [hubMounted, setHubMounted] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [language, setLanguage] = useState("en");
   window.__setLanguage = setLanguage;
-  window.__setOpen = setOpen;
+  window.__setView = setView;
+  window.__unmountHub = () => {
+    setHubMounted(false);
+    setView("studio");
+  };
+  const hubOpen = view === "hub";
   const stableCall = useCallback((endpoint, request) => call(endpoint, request), []);
   return (
     <div className="deepseek-flow-root" style={{ height: "100vh" }}>
-      {!open ? <span id="closed">closed</span> : null}
-      {open ? (
+      <div className={`df-studio${hubOpen ? " is-hub" : ""}`} style={{ height: "100%" }}>
+        <div className={`df-toolbar${hubOpen ? " df-toolbar--hub" : ""}`}>
+          <span className="df-toolbar__brand">{hubOpen ? "DeepSeek Flow" : "Fixture Studio"}</span>
+          <span className="df-toolbar__spacer" />
+          <HubViewSwitch
+            language={language}
+            active={hubOpen}
+            busy={busy}
+            compact={false}
+            onChange={(next) => {
+              if (next) setHubMounted(true);
+              setView(next ? "hub" : "studio");
+            }}
+          />
+        </div>
+        <div className="df-studio-body" hidden={hubOpen}>
+          <div id="studio-canvas" style={{ gridColumn: "1/-1" }}>Studio canvas</div>
+        </div>
+        {hubMounted ? (
         <HubPanel
+          hidden={!hubOpen}
           call={stableCall}
           language={language}
           sessionId="sess-1"
           initialFlowId="flow-1"
           flows={localFlows}
-          onClose={() => setOpen(false)}
+          onBusyChange={setBusy}
           onInstalled={(flow) => state.installedEvents.push(`ui:${flow.id}`)}
           beforeInstall={() => !state.blockInstall}
         />
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

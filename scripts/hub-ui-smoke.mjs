@@ -12,6 +12,8 @@ const outDir = path.join(root, ".tmp");
 await mkdir(outDir, { recursive: true });
 const bundlePath = path.join(outDir, "hub-ui-fixture.js");
 const screenshotPath = path.join(outDir, "hub-ui-smoke.png");
+const desktopScreenshotPath = path.join(outDir, "hub-ui-embedded.png");
+const studioScreenshotPath = path.join(outDir, "hub-ui-studio-view.png");
 await build({
   entryPoints: [path.join(root, "scripts/hub-ui-fixture.jsx")],
   bundle: true, format: "iife", platform: "browser", jsx: "automatic",
@@ -38,6 +40,17 @@ try {
 
   await step("loads catalog and verifies the selected release", async () => {
     await page.locator(".df-hub-detail-title").waitFor();
+    assert.equal(await page.locator(".df-studio.is-hub").count(), 1);
+    assert.equal(await page.locator(".df-hub-view").evaluate((el) => el.tagName), "SECTION");
+    assert.equal(await page.locator("dialog").count(), 0, "the Hub must not open a modal");
+    assert.equal(await page.locator(".df-hub-close").count(), 0);
+    assert.equal(await page.locator(".df-studio-body").isVisible(), false);
+    assert.equal(await page.locator("#studio-canvas").isVisible(), false);
+    assert.equal(await page.locator("[data-df-action=view-hub]").getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("[data-df-action=view-studio]").isDisabled(), false);
+    assert.equal(await page.locator(".df-toolbar--hub .df-toolbar__brand").innerText(), "DeepSeek Flow");
+    const hubBox = await page.locator(".df-hub-view").boundingBox();
+    assert.ok(hubBox.width >= 1200 && hubBox.height >= 760, `Hub should fill the embedded workspace: ${JSON.stringify(hubBox)}`);
     assert.equal(await page.locator(".df-hub-detail-title").innerText(), "Alpha Research Loop");
     await page.locator(".df-hub-install").waitFor({ state: "visible" });
     await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Update to v1.2.0" && !document.querySelector(".df-hub-install")?.disabled);
@@ -52,6 +65,7 @@ try {
     assert.equal(await page.locator(".df-hub-readme img, .df-hub-readme script").count(), 0);
     assert.equal(await page.evaluate(() => window.__xss), undefined);
     assert.equal(await page.locator(".df-hub-repo-link").getAttribute("href"), "https://github.com/kanghelyu/deepseek-flow-hub");
+    await page.screenshot({ path: desktopScreenshotPath, fullPage: false });
   });
 
   await step("filters by search and category", async () => {
@@ -184,10 +198,12 @@ try {
     await page.evaluate(() => { window.__state.failUploadCode = null; });
     await page.evaluate(() => { window.__state.failUpload = false; window.__state.unrecordedUpload = true; window.__state.uploadDelay = 650; });
     await page.locator(".df-hub-form button[type=submit]").click();
-    await page.waitForFunction(() => document.querySelector(".df-hub-close")?.disabled === true);
+    await page.waitForFunction(() => document.querySelector("[data-df-action=view-studio]")?.disabled === true);
+    assert.match(await page.locator("[data-df-action=view-studio]").getAttribute("title"), /Finish the current upload or installation/);
     await page.keyboard.press("Escape");
     await page.waitForTimeout(120);
     assert.equal(await page.locator("#df-hub-title").count(), 1);
+    assert.equal(await page.locator(".df-hub-view").isVisible(), true);
     await page.locator(".df-hub-success-title, .df-hub-success h3").waitFor({ timeout: 5000 });
     assert.match(await page.locator(".df-hub-success h3").innerText(), /Pull request opened for review/);
     const uploadCalls = await calls("hubUpload");
@@ -230,11 +246,28 @@ try {
     await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "Public Workflow Hub");
   });
 
-  await step("close, initial catalog error and retry work", async () => {
-    await page.locator(".df-hub-close").click();
-    await page.locator("#closed").waitFor();
-    assert.equal(await page.locator("#df-hub-title").count(), 0);
-    await page.evaluate(() => { window.__state.failCatalog = true; window.__setOpen(true); });
+  await step("switching to Studio preserves the Hub draft and never opens a separate UI", async () => {
+    await page.locator("#df-hub-tab-submissions").click();
+    await page.locator("#df-hub-pane-submissions").waitFor();
+    const previewsBefore = (await calls("hubPreviewInstall")).length;
+    await page.locator("[data-df-action=view-studio]").click();
+    await page.locator("#studio-canvas").waitFor({ state: "visible" });
+    assert.equal(await page.locator(".df-studio.is-hub").count(), 0);
+    assert.equal(await page.locator(".df-hub-view").isVisible(), false);
+    assert.equal(await page.locator(".df-toolbar__brand").innerText(), "Fixture Studio");
+    assert.equal(await page.locator("[data-df-action=view-studio]").getAttribute("aria-pressed"), "true");
+    await page.screenshot({ path: studioScreenshotPath, fullPage: false });
+    await page.locator("[data-df-action=view-hub]").click();
+    await page.locator(".df-hub-view").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#df-hub-pane-submissions").isVisible(), true, "the active submissions tab must survive a view switch");
+    assert.equal(await page.locator(".df-hub-sub-card").count(), 2);
+    assert.equal((await calls("hubPreviewInstall")).length, previewsBefore, "returning to the Hub must not remount and refetch");
+  });
+
+  await step("initial catalog error and retry work after a fresh Hub mount", async () => {
+    await page.evaluate(() => { window.__state.failCatalog = true; window.__unmountHub(); });
+    await page.waitForFunction(() => !document.querySelector(".df-hub-view"));
+    await page.locator("[data-df-action=view-hub]").click();
     await page.locator(".df-hub-state-error").waitFor();
     assert.match(await page.locator(".df-hub-state-error").innerText(), /Could not load the public catalog/);
     await page.evaluate(() => { window.__state.failCatalog = false; });
@@ -248,17 +281,20 @@ try {
     await page.setViewportSize({ width: 700, height: 820 });
     await page.waitForTimeout(150);
     const overflow = await page.evaluate(() => {
-      const dialog = document.querySelector(".df-hub-dialog");
+      const dialog = document.querySelector(".df-hub-view");
       const body = document.querySelector(".df-hub-body");
+      const toolbar = document.querySelector(".df-toolbar");
       return {
         page: document.documentElement.scrollWidth - window.innerWidth,
         dialog: dialog.scrollWidth - dialog.clientWidth,
-        body: body.scrollWidth - body.clientWidth
+        body: body.scrollWidth - body.clientWidth,
+        toolbar: toolbar.scrollWidth - toolbar.clientWidth
       };
     });
     assert.ok(overflow.page <= 1, `page overflow ${overflow.page}`);
     assert.ok(overflow.dialog <= 1, `dialog overflow ${overflow.dialog}`);
     assert.ok(overflow.body <= 1, `body overflow ${overflow.body}`);
+    assert.ok(overflow.toolbar <= 1, `toolbar overflow ${overflow.toolbar}`);
     const columns = await page.locator(".df-hub-browse").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
     assert.equal(columns, 1);
     await page.screenshot({ path: screenshotPath, fullPage: false });
@@ -266,7 +302,7 @@ try {
 
   assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join("; ")}`);
   assert.deepEqual(consoleErrors, [], `console errors: ${consoleErrors.join("; ")}`);
-  console.log(JSON.stringify({ ok: true, steps: passed, screenshot: screenshotPath }));
+  console.log(JSON.stringify({ ok: true, steps: passed, screenshot: screenshotPath, desktopScreenshot: desktopScreenshotPath, studioScreenshot: studioScreenshotPath }));
 } finally {
   await browser.close();
 }

@@ -445,3 +445,22 @@ test("tools resolve the current Session from agent id or nested session only", (
   assert.match(host, /const sid = agent\.id \?\? agent\.session\?\.id/);
   assert.doesNotMatch(host, /agent\.sessionId/);
 });
+
+test("Workflow Hub is an embedded Studio view, not a separate modal window", async () => {
+  const hub = await readFile(new URL("../src/client/hub-panel.js", import.meta.url), "utf8");
+  const smoke = await readFile(new URL("../scripts/hub-ui-smoke.mjs", import.meta.url), "utf8");
+  assert.match(hub, /export function HubViewSwitch/);
+  assert.match(hub, /export function HubPanel/);
+  assert.doesNotMatch(hub, /showModal\(|dialogRef|df-hub-dialog|df-hub-close/);
+  assert.match(client, /HubViewSwitch/);
+  assert.match(client, /hubMounted/);
+  assert.match(client, /if \(hubOpen\) return;/);
+  assert.match(client, /className: `df-studio\$\{hubOpen \? " is-hub" : ""\}`/);
+  assert.match(client, /gridTemplateColumns: hubOpen\s*\?\s*"minmax\(0,1fr\)"/);
+  assert.match(client, /\.df-studio-body\[hidden\]\{display:none\}/);
+  assert.match(client, /\.df-hub-view\[hidden\]\{display:none\}/);
+  assert.match(hub, /onBusyChange\?\.\(installing \|\| uploading\)/);
+  assert.match(smoke, /the Hub must not open a modal/);
+  assert.match(smoke, /switching to Studio preserves the Hub draft/);
+  assert.match(smoke, /document\.querySelector\("\[data-df-action=view-studio\]"\)\?\.disabled === true/);
+});

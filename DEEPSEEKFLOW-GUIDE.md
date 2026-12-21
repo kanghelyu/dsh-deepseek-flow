@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.11.1 (MITNC-1.0 licensing with MITNC-1.0 as the default workflow upload license, plus the Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
+> Version: 0.11.2 (MITNC-1.0 licensing with MITNC-1.0 as the default workflow upload license, plus the embedded Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---

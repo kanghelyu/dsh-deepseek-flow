@@ -12,6 +12,26 @@ function e(...args) { return React.createElement(...args); }
 const HUB_REPOSITORY_URL = "https://github.com/kanghelyu/deepseek-flow-hub";
 const HUB_LICENSE_OPTIONS = ["MITNC-1.0", "MIT", "Apache-2.0", "CC-BY-4.0"];
 
+// Shared by the Studio toolbar and the browser fixture. The Hub is an in-app
+// view, never a separate window: the active Studio view keeps its toolbar,
+// while the Hub replaces the canvas and side panels in the same main area.
+export function HubViewSwitch({ language, active, busy, compact, onChange }) {
+  const copy = hubCopy(language);
+  const locked = active && busy;
+  return e("div", { className: "df-viewswitch", role: "group", "aria-label": copy.viewSwitchLabel },
+    e("button", {
+      type: "button", className: "df-viewswitch__btn", "data-df-action": "view-studio",
+      "aria-pressed": !active, title: locked ? copy.hubBusyHint : copy.viewStudioTitle,
+      disabled: locked, onClick: () => onChange?.(false)
+    }, copy.viewStudio),
+    e("button", {
+      type: "button", className: "df-viewswitch__btn", "data-df-action": "view-hub",
+      "aria-pressed": Boolean(active), title: copy.entryTitle,
+      onClick: () => onChange?.(true)
+    }, compact ? copy.entryShort : copy.entry)
+  );
+}
+
 function formatDate(value, language) {
   if (!value) return "—";
   const date = new Date(value);
@@ -51,12 +71,12 @@ function defaultUploadForm(prep) {
   };
 }
 
-export function HubPanel({ call, language, sessionId, initialFlowId, flows, onClose, onInstalled, beforeInstall }) {
+export function HubPanel({ call, language, sessionId, initialFlowId, flows, onInstalled, beforeInstall, onBusyChange, hidden = false }) {
   const copy = useMemo(() => hubCopy(language), [language]);
   const copyRef = useRef(copy);
   copyRef.current = copy;
 
-  const dialogRef = useRef(null);
+  const viewRef = useRef(null);
   const aliveRef = useRef(true);
   const catalogRef = useRef(null);
   const submissionsRef = useRef(null);
@@ -146,21 +166,21 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onCl
     }
   }, [call, sessionId]);
 
-  // Dialog lifecycle: show as a native modal, close cleanly on unmount.
+  // The Hub is an ordinary in-Studio view. Mounting focuses its landmark so
+  // keyboard and screen-reader users enter at the top; unmounting only marks
+  // this instance as gone so late RPC responses cannot touch a remounted view.
   useEffect(() => {
     aliveRef.current = true;
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      if (typeof dialog.showModal === "function") dialog.showModal();
-      else dialog.setAttribute("open", "");
-    }
+    viewRef.current?.focus?.({ preventScroll: true });
     return () => {
       aliveRef.current = false;
-      if (dialog?.open) {
-        try { dialog.close(); } catch {}
-      }
+      onBusyChange?.(false);
     };
   }, []);
+
+  useEffect(() => {
+    onBusyChange?.(installing || uploading);
+  }, [installing, uploading, onBusyChange]);
 
   // Initial catalog load for this Session.
   useEffect(() => {
@@ -276,11 +296,6 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onCl
 
   const installedFor = (workflowId) => (catalog?.installed ?? []).find((item) => item.workflowId === workflowId) ?? null;
   const selectedEntry = selection ? workflows.find((item) => item.id === selection.id) ?? null : null;
-
-  function closePanel() {
-    if (busyRef.current) return;
-    onClose?.();
-  }
 
   function changeTab(next) {
     if (busyRef.current || next === tab) return;
@@ -451,11 +466,7 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onCl
           className: "df-hub-repo-link",
           href: catalog?.repositoryUrl || HUB_REPOSITORY_URL,
           target: "_blank", rel: "noopener noreferrer"
-        }, copy.openRepo),
-        e("button", {
-          type: "button", className: "df-hub-close", onClick: closePanel,
-          "aria-label": copy.close, title: copy.close, disabled: installing || uploading
-        }, "×")
+        }, copy.openRepo)
       )
     ),
     e("div", { className: "df-hub-tabs", role: "tablist", "aria-label": copy.title },
@@ -505,17 +516,9 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onCl
     ) : null
   );
 
-  return e("dialog", {
-    ref: dialogRef,
-    className: "df-hub-dialog",
-    "aria-labelledby": "df-hub-title",
-    onCancel: (event) => {
-      event.preventDefault();
-      if (!busyRef.current) onClose?.();
-    },
-    onClick: (event) => {
-      if (event.target === event.currentTarget && !busyRef.current) onClose?.();
-    }
+  return e("section", {
+    ref: viewRef, id: "df-hub-view", className: "df-hub-view", tabIndex: -1,
+    "aria-labelledby": "df-hub-title", hidden
   }, modal);
 
   function renderBrowse() {

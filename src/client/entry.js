@@ -38,8 +38,7 @@ import {
 } from "./graph-model.js";
 import { styles } from "./styles.js";
 import { flowSkillSource } from "./skill-menu.js";
-import { HubPanel } from "./hub-panel.js";
-import { hubCopy } from "./hub-copy.js";
+import { HubPanel, HubViewSwitch } from "./hub-panel.js";
 
 
 function loadPositionOverrides(flowId) {
@@ -281,6 +280,8 @@ function Studio({ connection, sessionId, language }) {
   const [deleteFlowConfirm, setDeleteFlowConfirm] = useState(false);
   const [deleteFlowBusy, setDeleteFlowBusy] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
+  const [hubMounted, setHubMounted] = useState(false);
+  const [hubBusy, setHubBusy] = useState(false);
   // 带未应用拓扑草稿时切换工作流需要显式丢弃确认。
   const [switchFlowTarget, setSwitchFlowTarget] = useState(null);
   // 文档路径输入采用「草稿 + 失焦/回车提交」：避免逐键触发整条保存链路和目录搬运。
@@ -1990,6 +1991,10 @@ function Studio({ connection, sessionId, language }) {
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      // The embedded Hub has its own inputs and actions. Studio shortcuts
+      // (save, undo, delete) must never act on the hidden workflow while the
+      // user is browsing, publishing or typing in the Hub.
+      if (hubOpen) return;
       if (event.target?.closest?.("dialog")) return;
       const tag = event.target?.tagName?.toLowerCase();
       const editingText = tag === "input" || tag === "textarea" || tag === "select" || event.target?.isContentEditable;
@@ -2032,7 +2037,7 @@ function Studio({ connection, sessionId, language }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [assistMenuOpen, cancelConfirm, connectionWarning, deleteFlowBusy, deleteFlowConfirm, gatePickerOpen, pendingConnection, redoGraph, removeSelectedEdge, save, selected, selectedEdge, switchFlowTarget, topologyApplyBusy, topologyApplyConfirm, undoGraph]);
+  }, [assistMenuOpen, cancelConfirm, connectionWarning, deleteFlowBusy, deleteFlowConfirm, gatePickerOpen, hubOpen, pendingConnection, redoGraph, removeSelectedEdge, save, selected, selectedEdge, switchFlowTarget, topologyApplyBusy, topologyApplyConfirm, undoGraph]);
 
   const addBar = React.createElement("div", { className: "df-addbar" },
     React.createElement("span", { className: "df-node__kind", style: { alignSelf: "center", color: "var(--df-ink-2)" } }, t.addNode),
@@ -2123,7 +2128,14 @@ function Studio({ connection, sessionId, language }) {
     await selectFlow(installedFlow.id);
   };
 
-  const toolbar = React.createElement("div", { className: "df-toolbar" },
+  // Mount the Hub lazily on first open, then keep it mounted (hidden) while
+  // the user works in Studio so an in-progress upload draft survives a quick
+  // check back in the editor.
+  const changeHubView = (next) => {
+    if (next) setHubMounted(true);
+    setHubOpen(next);
+  };
+  const studioToolbar = React.createElement("div", { className: "df-toolbar" },
     React.createElement("details", {
       className: "df-file-menu",
       onBlur: (event) => {
@@ -2218,10 +2230,9 @@ function Studio({ connection, sessionId, language }) {
         setInspectorOpen((value) => !value);
       }
     }, t.editorPanel),
-    React.createElement("button", {
-      type: "button", className: "df-btn is-ghost", "data-df-action": "open-hub",
-      title: hubCopy(language).entryTitle, onClick: () => setHubOpen(true)
-    }, studioWidth < 900 ? hubCopy(language).entryShort : hubCopy(language).entry),
+    React.createElement(HubViewSwitch, {
+      language, active: false, busy: false, compact: studioWidth < 900, onChange: changeHubView
+    }),
     React.createElement("span", { className: "df-toolbar__spacer" }),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.undo} · Ctrl/Cmd+Z`, "aria-label": t.undo, onClick: undoGraph }, "↶"),
     React.createElement("button", { className: "df-btn df-iconbtn is-ghost", title: `${t.redo} · Ctrl/Cmd+Shift+Z`, "aria-label": t.redo, onClick: redoGraph }, "↷"),
@@ -2233,6 +2244,15 @@ function Studio({ connection, sessionId, language }) {
     }, currentFlow ? `${t.versions} · r${currentFlow.revision ?? 0}` : t.versions),
     React.createElement("button", { className: "df-btn is-primary", "data-df-action": "save-flow", onClick: save, disabled: currentId === null || !dirty }, t.save)
   );
+  const toolbar = hubOpen
+    ? React.createElement("div", { className: "df-toolbar df-toolbar--hub" },
+        React.createElement("span", { className: "df-toolbar__brand" }, "DeepSeek Flow"),
+        React.createElement("span", { className: "df-toolbar__spacer" }),
+        React.createElement(HubViewSwitch, {
+          language, active: true, busy: hubBusy, compact: studioWidth < 900, onChange: changeHubView
+        })
+      )
+    : studioToolbar;
 
   const chooseDocument = (id) => {
     openEditor();
@@ -2856,7 +2876,9 @@ function Studio({ connection, sessionId, language }) {
     effectiveInspectorWidth *= factor;
   }
   const studioStyle = {
-    gridTemplateColumns: `${Math.round(effectiveDocumentWidth)}px 9px minmax(0,1fr) 9px ${Math.round(effectiveInspectorWidth)}px`
+    gridTemplateColumns: hubOpen
+      ? "minmax(0,1fr)"
+      : `${Math.round(effectiveDocumentWidth)}px 9px minmax(0,1fr) 9px ${Math.round(effectiveInspectorWidth)}px`
   };
   const leftSplitter = React.createElement("div", {
     className: `df-splitter df-splitter--left${documentsOpen ? "" : " is-collapsed"}`,
@@ -2966,8 +2988,9 @@ function Studio({ connection, sessionId, language }) {
     }, t.liveRunFocus)
   );
 
-  return React.createElement("div", { className: "df-studio", ref: studioRef, style: studioStyle },
+  return React.createElement("div", { className: `df-studio${hubOpen ? " is-hub" : ""}`, ref: studioRef, style: studioStyle },
     toolbar,
+    React.createElement("div", { className: "df-studio-body", hidden: hubOpen },
     React.createElement("div", { className: "df-run-strip" }, liveBar),
     documentRail,
     leftSplitter,
@@ -3046,13 +3069,15 @@ function Studio({ connection, sessionId, language }) {
         refreshRef.current?.();
       }
     }),
-    hubOpen && React.createElement(HubPanel, {
+    ),
+    hubMounted && React.createElement(HubPanel, {
+      hidden: !hubOpen,
       call: hubCall,
       language,
       sessionId,
       initialFlowId: currentId,
       flows: hubUploadFlows,
-      onClose: () => setHubOpen(false),
+      onBusyChange: setHubBusy,
       onInstalled: handleHubInstalled,
       // Installing makes the imported flow active in this Session. Never let
       // that happen while the current flow still has unsaved documents, a
