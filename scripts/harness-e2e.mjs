@@ -106,6 +106,17 @@ async function verify(page) {
   await send("Flow integration");
   await clickTab("DeepSeek Flow");
   const live = page.locator(".df-livebar");
+  const assertAutoFocused = async (label) => {
+    await page.waitForFunction((wanted) => {
+      const box = document.querySelector(".df-canvas")?.getBoundingClientRect();
+      const node = document.querySelector(".df-graph__node.is-run-running");
+      if (!box || !node) return false;
+      if (wanted && !(node.textContent || "").includes(wanted)) return false;
+      const rect = node.getBoundingClientRect();
+      return Math.abs(rect.left + rect.width / 2 - box.left - box.width / 2) <= 3
+        && Math.abs(rect.top + rect.height / 2 - box.top - box.height / 2) <= 3;
+    }, label);
+  };
   const scoresButton = action("show-scores");
   const scoresDialog = page.locator(".df-scores");
   const closeScores = async () => {
@@ -115,6 +126,7 @@ async function verify(page) {
   await live.filter({ hasText: "Checking the brief" }).waitFor();
   assert.equal(await selected(), "DSF-Digest");
   assert.equal(await page.locator(".df-graph__node.is-run-running").count(), 1);
+  await assertAutoFocused("Draft");
   assert.equal(await page.locator(".df-graph__edge.is-run-active").count(), 1);
   assert.equal(await live.locator("progress").getAttribute("value"), "1");
   await signal("draft-visible");
@@ -130,6 +142,7 @@ async function verify(page) {
   await live.filter({ hasText: "Checking the candidate" }).waitFor();
   assert.equal(await selected(), "DSF-Digest");
   assert.equal(await page.locator(".df-graph__node.is-run-running").count(), 1);
+  await assertAutoFocused("Draft");
   await scoresButton.filter({ hasText: "Candidate r2" }).waitFor();
   await signal("candidate-run-visible");
   await scoresButton.filter({ hasText: "Candidate r3" }).waitFor();
@@ -231,6 +244,7 @@ async function verify(page) {
   await clickTab("DeepSeek Flow");
   await live.filter({ hasText: "Running · Fix" }).waitFor();
   assert.equal(await selected(), "DSF-Checks");
+  await assertAutoFocused("Fix");
   assert.equal(await page.locator(".df-graph__edge.is-run-active").count(), 1);
   assert.equal(await page.locator(".df-graph__edge.is-feedback.is-run-active").count(), 0);
   const checkFit = async () => {
@@ -247,10 +261,14 @@ async function verify(page) {
   await checkFit();
   await signal("fix-visible");
   await page.locator(".df-graph__edge.is-feedback.is-run-active").waitFor();
+  await live.filter({ hasText: "Running · Draft" }).waitFor();
+  await assertAutoFocused("Draft");
   await page.setViewportSize({ width: 820, height: 750 });
+  await assertAutoFocused("Draft");
   await checkFit();
   await signal("retry-visible");
   await live.filter({ hasText: "Completed" }).waitFor();
+  assert.equal(await page.locator(".df-graph__node.is-run-running").count(), 0);
   await page.setViewportSize({ width: 1536, height: 870 });
   await clickTab("Chat");
   await page.getByText("Gate routing passed", { exact: true }).waitFor();
@@ -317,7 +335,7 @@ async function verify(page) {
   assert.match(await step.inputValue(), /require dated sources/);
   assert.equal(await action("accept-optimization").count(), 0, "a decided proposal should stay closed");
   assert.deepEqual(errors, []);
-  console.log("Harness E2E passed: resident prompt, real tools, single-run RSI candidate/promotion/rollback, pinned history, slash invocation, Boolean gates, retry, fit, portable JSON, topology review and document assistant");
+  console.log("Harness E2E passed: resident prompt, real tools, single-run RSI candidate/promotion/rollback, pinned history, slash invocation, Boolean gates, retry, live auto-focus, fit, portable JSON, topology review and document assistant");
 }
 
 let host, browser;

@@ -82,7 +82,7 @@ test("arrows stay prominent across themes, never fill, and long flows can fit", 
   assert.match(client, /is-overview/);
   assert.match(client, /minZoom:\s*GRAPH_MIN_ZOOM/);
   assert.match(client, /fitAll/);
-  assert.match(client, /\[currentId, flowInstance, studioWidth, documentsOpen, inspectorOpen\]/);
+  assert.match(client, /\[currentId, fitWholeFlow, flowInstance, studioWidth, documentsOpen, inspectorOpen\]/);
   assert.doesNotMatch(client, /react-flow__/);
 });
 
@@ -188,6 +188,28 @@ test("document navigation centers nodes with a slow interruptible animation", ()
   assert.match(client, /requestAnimationFrame\(tick\)/);
   assert.match(client, /1 - Math\.pow\(1 - progress, 4\)/);
   assert.match(client, /cancelViewportAnimation/);
+});
+
+test("mouse wheel only zooms around the pointer and running steps auto-focus", () => {
+  const canvas = clientSources[1];
+  const entry = clientSources[0];
+  assert.match(canvas, /event\.preventDefault\(\)/);
+  assert.match(canvas, /const delta = Math\.abs\(deltaY\) >= Math\.abs\(deltaX\) \? deltaY : deltaX/);
+  assert.match(canvas, /const unit = event\.deltaMode === 1 \? 16 : event\.deltaMode === 2 \? rect\.height : 1/);
+  assert.match(canvas, /const factor = Math\.exp\(-delta \* unit \* 0\.0012\)/);
+  assert.match(canvas, /x: cursorX - \(cursorX - current\.x\) \* \(zoom \/ current\.zoom\)/);
+  assert.match(canvas, /y: cursorY - \(cursorY - current\.y\) \* \(zoom \/ current\.zoom\)/);
+  assert.match(canvas, /GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM/);
+  assert.match(canvas, /canvas\.addEventListener\("wheel", onCanvasWheel, \{ passive: false \}\)/);
+  assert.match(entry, /liveRun\?\.status === "running"/);
+  assert.match(entry, /liveRun\.steps\?\.\[liveRun\.currentStepId\]\?\.status === "running"/);
+  assert.match(entry, /const autoFocusVisit = autoFocusStepId && Array\.isArray\(liveRun\.history\)/);
+  assert.match(entry, /autoFocusStepIdRef\.current = autoFocusStepId/);
+  assert.match(entry, /options\.respectLiveRun && autoFocusStepIdRef\.current/);
+  assert.match(entry, /fitWholeFlow\(320, \{ respectLiveRun: true \}\)/);
+  assert.match(entry, /flowInstance\.focusNode\?\.\(autoFocusStepId, \{ duration: 520 \}\)/);
+  assert.match(entry, /const key = `\$\{currentId\}:\$\{liveRun\.runId\}:\$\{autoFocusStepId\}:\$\{autoFocusVisit\}:\$\{studioWidth\}:\$\{documentsOpen\}:\$\{inspectorOpen\}`/);
+  assert.match(entry, /if \(previous\?\.key === key && previous\.flowInstance === flowInstance\) return undefined/);
 });
 
 test("assistant columns keep findings and full Markdown independently scrollable", () => {

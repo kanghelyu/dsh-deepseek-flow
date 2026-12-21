@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.11.2（项目采用 MITNC-1.0 许可证，工作流发布默认选择 MITNC-1.0；工作流市场已嵌入 DeepSeek Flow 工作区，用 Studio / 工作流市场 开关切换）
+> 版本：0.11.3（滚轮缩放导航与运行步骤自动聚焦；项目采用 MITNC-1.0 许可证，工作流发布默认选择 MITNC-1.0；工作流市场已嵌入 DeepSeek Flow 工作区，用 Studio / 工作流市场 开关切换）
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -16,7 +16,7 @@
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境）：
-dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.2.tgz"
+dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.3.tgz"
 ```
 
 ### 第 2 步：重启 dsh web
@@ -42,7 +42,7 @@ Agent 会自动调用 `flow_create`，完成：
 
 然后点击顶部 **DeepSeek Flow** 标签，即可看到完整的流程图。界面跟随 Harness 语言，插件生成的提示词统一使用英文。用户原有文档保留原文。
 
-- **运行**　`flow_use` 返回总控文档与步骤映射。用其 `id` 和 `revision` 作为 `flow_id` 与 `expected_revision` 上报进度。每次 `flow_progress` 上报 `running` 时，`step.content` 返回当前步骤的最新正文。每次调用把工作流完整跑一次并交付结果，不在同一次调用里反复改写或重跑。
+- **运行**　`flow_use` 返回总控文档与步骤映射。用其 `id` 和 `revision` 作为 `flow_id` 与 `expected_revision` 上报进度。每次 `flow_progress` 上报 `running` 时，`step.content` 返回当前步骤的最新正文；画布会自动聚焦到正在运行的节点（包括重试和循环回访），同一步持续运行期间不会与你的手动平移/缩放抢镜头。每次调用把工作流完整跑一次并交付结果，不在同一次调用里反复改写或重跑。
 - **审阅**　`flow_read` 可以用 `step_id` 单独读取某个步骤。`view: "edit"` 返回可直接编辑的 `flow`。用 `flow_put` 和 `expected_revision` 保存，发生冲突时重新读取并合并。
 - **恢复**　工具栏的版本历史固定保留原初版（旧工作流为最早可用版）及最近 5 个历史版本。回退时新增并启用一个版本。文件菜单提供 JSON 导入、导出及删除。
 - **评估**　点击 RSI 可查看最近五次评估、用户反馈、已接受基线和等待下一轮运行的候选。`flow_rsi` 记录本轮结果后，用 `flow_read(view="edit")` + `flow_put(candidate=true)` 为下一轮准备一个改写候选；下一轮它胜过已接受基线才成为新版，否则自动回滚到基线版本（新生成为新 revision）。
@@ -84,7 +84,7 @@ DeepSeek Flow 创建的每份工作流同时是一个真正的 DSH Skill：
 | 操作 | 方法 |
 |------|------|
 | **平移** | 拖拽空白区域 |
-| **缩放** | Ctrl/Cmd + 滚轮，或触控板双指捏合 |
+| **缩放** | 在画布上直接滚动鼠标滚轮（无需按 Ctrl/Cmd；横向滚动、Shift+滚轮、触控板滚动也以指针为中心缩放）；双指捏合走同一缩放路径 |
 | **适配全图** | 工具栏「显示全图」按钮 |
 | **调整面板宽度** | 拖拽左右分隔条；双击收起/展开 |
 | **调整助手高度** | 拖拽底部助手分隔条 |

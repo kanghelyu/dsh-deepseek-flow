@@ -289,6 +289,8 @@ function Studio({ connection, sessionId, language }) {
   const fileRef = React.useRef(null);
   const documentTimerRef = React.useRef(null);
   const fitTimerRef = React.useRef(null);
+  const autoFocusRef = React.useRef(null);
+  const autoFocusStepIdRef = React.useRef(null);
   const documentWriteChainRef = React.useRef(Promise.resolve());
   const documentRevisionRef = React.useRef(0);
   const persistedRevisionRef = React.useRef(new Map());
@@ -330,7 +332,10 @@ function Studio({ connection, sessionId, language }) {
     canvasTopologyEditedRef.current = true;
   }, []);
 
-  const fitWholeFlow = useCallback((duration = 260) => {
+  const fitWholeFlow = useCallback((duration = 260, options = {}) => {
+    // Panel resizing is an automatic camera action: while a run is active it
+    // must yield to following the current step instead of fitting the whole graph.
+    if (options.respectLiveRun && autoFocusStepIdRef.current) return;
     flowInstance?.fitView?.({ padding: 0.18, minZoom: GRAPH_MIN_ZOOM, maxZoom: 1.15, duration });
   }, [flowInstance]);
 
@@ -381,7 +386,7 @@ function Studio({ connection, sessionId, language }) {
         setWidth(lastWidth);
         setOpen(true);
       }
-      window.setTimeout(() => fitWholeFlow(180), 0);
+      window.setTimeout(() => fitWholeFlow(180, { respectLiveRun: true }), 0);
     };
     panelDragRef.current = { side, onMove, onUp };
     window.addEventListener("pointermove", onMove);
@@ -451,7 +456,7 @@ function Studio({ connection, sessionId, language }) {
         setAssistantHeight(lastHeight);
         setAssistantOpen(true);
       }
-      window.setTimeout(() => fitWholeFlow(180), 0);
+      window.setTimeout(() => fitWholeFlow(180, { respectLiveRun: true }), 0);
     };
     assistantDragRef.current = { onMove, onUp };
     window.addEventListener("pointermove", onMove);
@@ -798,12 +803,13 @@ function Studio({ connection, sessionId, language }) {
     if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
     fitTimerRef.current = setTimeout(() => {
       fitTimerRef.current = null;
-      flowInstance.fitView({ padding: 0.18, minZoom: GRAPH_MIN_ZOOM, maxZoom: 1.15, duration: 320 });
+      // 布局变化同样不能盖掉正在运行步骤的自动聚焦；没有活动步骤时才整图适配。
+      fitWholeFlow(320, { respectLiveRun: true });
     }, 150);
     return () => {
       if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
     };
-  }, [currentId, flowInstance, studioWidth, documentsOpen, inspectorOpen]);
+  }, [currentId, fitWholeFlow, flowInstance, studioWidth, documentsOpen, inspectorOpen]);
 
   // 拓扑派生值全部 memo 化：这些计算要做多次 JSON 序列化，
   // 若在每次渲染（包括拖拽、消息更新）都重算，大图会明显掉帧。
@@ -838,6 +844,42 @@ function Studio({ connection, sessionId, language }) {
       : (runState.steps && typeof runState.steps === "object" ? runState.steps : {});
     return { ...runState, steps };
   }, [runState]);
+  // Follow only a step that is actually running and present in this graph.
+  // A finished run keeps its last currentStepId; it must not pull the camera.
+  const autoFocusStepId = liveRun?.status === "running"
+    && liveRun.currentStepId
+    && liveRun.steps?.[liveRun.currentStepId]?.status === "running"
+    && nodes.some((node) => node.id === liveRun.currentStepId)
+    ? liveRun.currentStepId
+    : null;
+  // A retry or feedback loop can run the same step id again within one run.
+  // Count its running visits so the camera follows every visit, not just the first.
+  const autoFocusVisit = autoFocusStepId && Array.isArray(liveRun.history)
+    ? liveRun.history.reduce((count, event) => count
+      + (event?.stepId === autoFocusStepId && event?.status === "running" ? 1 : 0), 0)
+    : 0;
+  autoFocusStepIdRef.current = autoFocusStepId;
+  useEffect(() => {
+    if (!autoFocusStepId || !currentId || !flowInstance || hubOpen) return undefined;
+    // The flow-switch/layout fit effect is declared above and runs first;
+    // cancel its pending timer so it cannot override the active-step camera.
+    if (fitTimerRef.current) {
+      clearTimeout(fitTimerRef.current);
+      fitTimerRef.current = null;
+    }
+    // Re-focus when the step, run, flow or panel layout changes, or when the
+    // graph instance is replaced. Repeated live polls for the same running
+    // step keep the same key, so they never fight a user's manual pan/zoom.
+    const key = `${currentId}:${liveRun.runId}:${autoFocusStepId}:${autoFocusVisit}:${studioWidth}:${documentsOpen}:${inspectorOpen}`;
+    const previous = autoFocusRef.current;
+    if (previous?.key === key && previous.flowInstance === flowInstance) return undefined;
+    const timer = window.setTimeout(() => {
+      if (autoFocusRef.current?.timer === timer) autoFocusRef.current.timer = null;
+      flowInstance.focusNode?.(autoFocusStepId, { duration: 520 });
+    }, 0);
+    autoFocusRef.current = { key, flowInstance, timer };
+    return () => window.clearTimeout(timer);
+  }, [autoFocusStepId, autoFocusVisit, currentId, documentsOpen, flowInstance, hubOpen, inspectorOpen, liveRun?.runId, studioWidth]);
   const liveStepStatus = (stepId) => liveRun?.steps?.[stepId]?.status ?? null;
   const liveStepLabel = liveRun?.currentStepId
     ? (liveRun.currentStepLabel ?? String(nodes.find((node) => node.id === liveRun.currentStepId)?.data?.label ?? liveRun.currentStepId))

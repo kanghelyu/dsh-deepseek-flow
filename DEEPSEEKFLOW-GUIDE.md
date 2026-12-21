@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.11.2 (MITNC-1.0 licensing with MITNC-1.0 as the default workflow upload license, plus the embedded Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
+> Version: 0.11.3 (wheel-zoom navigation and automatic running-step focus, MITNC-1.0 licensing with MITNC-1.0 as the default workflow upload license, plus the embedded Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---
@@ -44,7 +44,7 @@ On a clear request, the Agent's first action is `flow_create`. One call auto-cre
 | Add node | Bottom node toolbar (Input / Agent / Map Agent / Condition / Merge / Output); new nodes land at the current viewport center |
 | Add arrow | Drag from a node's right handle onto another node (the whole node box is a drop target) |
 | Pan canvas | Drag empty space; **click** empty space to deselect — panning alone does not deselect |
-| Zoom | Ctrl/⌘ + wheel or pinch; two-finger drag = pan |
+| Zoom | Scroll the mouse wheel anywhere over the canvas (no modifier needed; horizontal, Shift and trackpad scrolls also zoom around the pointer). Pinch uses the same zoom path. |
 | Fit entire flow | Toolbar button (auto-fits only when switching workflows; adding nodes no longer jumps the view) |
 | Move node | Drag a node — this is **layout only**, not a topology change. It auto-saves without triggering "Apply changes". Dragging is smooth. |
 | Undo / redo | Ctrl/⌘+Z / Shift+Ctrl/⌘+Z |
@@ -62,7 +62,7 @@ On a clear request, the Agent's first action is `flow_create`. One call auto-cre
 
 While the current Session executes a workflow, it calls `flow_progress` to report step transitions. Studio polls the per-session projection and renders it directly on the diagram:
 
-- the `running` node pulses and glows;
+- the `running` node pulses and glows, and the camera automatically focuses on each newly running step (including retries and loop revisits) without fighting manual pan/zoom while the same step stays active;
 - finished nodes show `done` / `failed` / `skipped` badges;
 - a connection lights when execution reaches the next step. The bar shows reported outcomes and offers **Focus current step**.
 - final status stays visible until reset, a new run or a new revision. An unfinished run appears cancelled after 30 minutes without an update.

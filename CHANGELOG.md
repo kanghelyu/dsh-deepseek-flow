@@ -2,6 +2,14 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.11.3] - 2026-12-21
+
+### Changed
+
+- **Mouse wheel always zooms.** Scrolling anywhere over the canvas now zooms around the pointer without a modifier key. Horizontal, Shift and trackpad wheel deltas use the dominant axis and line/page deltas are normalized; the zoom is clamped to 10%–250%. Wheel gestures never pan or scroll the page. Panning remains available by dragging empty canvas space.
+- **Running-step auto-focus.** When a live run reports a newly running step, Studio animates the camera to center that node at a readable zoom. It follows retries and loop revisits, re-focuses after panel/layout changes, and yields to manual pan/zoom while the same visit stays active. Finished runs and the embedded Hub do not pull the camera.
+- **Regression coverage and documentation.** Added a headless-Edge camera suite covering pointer-anchored wheel zoom, horizontal and line-mode wheels, zoom clamps, page-scroll prevention, empty-space drag panning and `focusNode`; updated the guides for wheel zoom and live-step focus.
+
 ## [0.11.2] - 2026-12-21
 
 ### Changed

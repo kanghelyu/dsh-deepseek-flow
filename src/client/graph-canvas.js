@@ -10,12 +10,12 @@ function FlowNode({ data, selected, copy, runStatus }) {
     : copy.nodeKind[kind] ?? kind;
   const preview = String(data.prompt ?? data.instructions ?? "").replace(/^# [^\n]*\n+/, "").trim();
   const children = [
-    React.createElement("div", { className: "df-node__kind" }, kindLabel),
-    React.createElement("div", { className: "df-node__label" }, String(data.label ?? kind)),
-    preview ? React.createElement("div", { className: "df-node__prompt" }, preview) : null,
-    data.docPath ? React.createElement("div", { className: "df-node__file" }, String(data.docPath)) : null,
+    React.createElement("div", { key: "kind", className: "df-node__kind" }, kindLabel),
+    React.createElement("div", { key: "label", className: "df-node__label" }, String(data.label ?? kind)),
+    preview ? React.createElement("div", { key: "prompt", className: "df-node__prompt" }, preview) : null,
+    data.docPath ? React.createElement("div", { key: "file", className: "df-node__file" }, String(data.docPath)) : null,
     runStatus
-      ? React.createElement("span", { className: `df-node__run is-${runStatus}` }, String(copy.liveRunStepStatus?.[runStatus] ?? runStatus))
+      ? React.createElement("span", { key: "run", className: `df-node__run is-${runStatus}` }, String(copy.liveRunStepStatus?.[runStatus] ?? runStatus))
       : null
   ];
   return React.createElement("div", { className: `df-node df-node--${kind}${selected ? " is-selected" : ""}` }, children);
@@ -367,35 +367,37 @@ export function GraphCanvas({
     };
   }, [byId, isValidConnection, onConnect, onConnectionRejected, screenToWorld, stopGesture]);
 
-  // 画布滚轮/手势：原生 non-passive 监听，preventDefault 才真正生效——
-  // 画布内的一切滚动/缩放手势只作用于画布，不再外溢为页面滚动或浏览器缩放。
+  // 画布滚轮/手势：原生 non-passive 监听，preventDefault 才真正生效。
+  // 画布内滚轮统一用于以指针为中心缩放；不区分鼠标或触控板，也不拿滚轮平移。
   useEffect(() => {
     const canvas = rootRef.current;
     if (!canvas) return undefined;
     const onCanvasWheel = (event) => {
       event.preventDefault();
       cancelViewportAnimation();
+      const deltaY = Number.isFinite(event.deltaY) ? event.deltaY : 0;
+      const deltaX = Number.isFinite(event.deltaX) ? event.deltaX : 0;
+      // Use the dominant axis so a tilt wheel, Shift+wheel or a horizontal
+      // trackpad swipe still zooms instead of silently doing nothing.
+      const delta = Math.abs(deltaY) >= Math.abs(deltaX) ? deltaY : deltaX;
+      if (!delta) return;
       const rect = canvas.getBoundingClientRect();
       const cursorX = event.clientX - rect.left;
       const cursorY = event.clientY - rect.top;
-      if (event.ctrlKey || event.metaKey) {
-        // 缩放：Ctrl/⌘+滚轮，或触控板捏合（捏合手势带 ctrlKey）
-        updateViewport((current) => {
-          const zoom = clamp(current.zoom * Math.exp(-event.deltaY * 0.0012), GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM);
-          return {
-            x: cursorX - (cursorX - current.x) * (zoom / current.zoom),
-            y: cursorY - (cursorY - current.y) * (zoom / current.zoom),
-            zoom
-          };
-        });
-      } else {
-        // 平移：触控板双指滑动 / 鼠标滚轮
-        updateViewport((current) => ({
-          ...current,
-          x: current.x - (Number.isFinite(event.deltaX) ? event.deltaX : 0),
-          y: current.y - (Number.isFinite(event.deltaY) ? event.deltaY : 0)
-        }));
-      }
+      // deltaMode: 0 = pixel, 1 = line, 2 = page. Normalize so a wheel notch
+      // feels the same across browsers/trackpads; ctrl/meta pinch is the same
+      // path because the factor only depends on normalized deltaY.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      const factor = Math.exp(-delta * unit * 0.0012);
+      updateViewport((current) => {
+        const zoom = clamp(current.zoom * factor, GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM);
+        if (zoom === current.zoom) return current;
+        return {
+          x: cursorX - (cursorX - current.x) * (zoom / current.zoom),
+          y: cursorY - (cursorY - current.y) * (zoom / current.zoom),
+          zoom
+        };
+      });
     };
     canvas.addEventListener("wheel", onCanvasWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onCanvasWheel);
