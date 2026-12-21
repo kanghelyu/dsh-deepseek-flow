@@ -2,6 +2,12 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.11.4] - 2026-12-21
+
+### Fixed
+
+- **Long-loop auto-focus stability.** The running-step camera token now uses the active visit's `startedAt` instead of counting entries in the bounded run history. A workflow that revisits the same step after more than 40 history events (for example a long feedback loop) still re-focuses on every new visit, while running heartbeats keep the current camera stable. This is a small refinement of the 0.11.3 wheel-zoom and live auto-focus release.
+
 ## [0.11.3] - 2026-12-21
 
 ### Changed

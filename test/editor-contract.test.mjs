@@ -203,7 +203,7 @@ test("mouse wheel only zooms around the pointer and running steps auto-focus", (
   assert.match(canvas, /canvas\.addEventListener\("wheel", onCanvasWheel, \{ passive: false \}\)/);
   assert.match(entry, /liveRun\?\.status === "running"/);
   assert.match(entry, /liveRun\.steps\?\.\[liveRun\.currentStepId\]\?\.status === "running"/);
-  assert.match(entry, /const autoFocusVisit = autoFocusStepId && Array\.isArray\(liveRun\.history\)/);
+  assert.match(entry, /const autoFocusVisit = autoFocusStepId \? liveRun\.steps\?\.\[autoFocusStepId\]\?\.startedAt \?\? 0 : 0/);
   assert.match(entry, /autoFocusStepIdRef\.current = autoFocusStepId/);
   assert.match(entry, /options\.respectLiveRun && autoFocusStepIdRef\.current/);
   assert.match(entry, /fitWholeFlow\(320, \{ respectLiveRun: true \}\)/);

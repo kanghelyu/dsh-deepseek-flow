@@ -111,6 +111,24 @@ test("stale running progress expires to cancelled and closed steps become skippe
   assert.match(expired.note, /no longer considered active/);
 });
 
+test("a running visit gets a fresh startedAt even after the bounded history has rolled over", () => {
+  const state = normalizeRunState(null);
+  const visits = [];
+  for (let loop = 0; loop < 30; loop += 1) {
+    const startedAt = 1000 + loop * 300;
+    applyStepUpdate(state, "flow-loop", { stepId: "draft", label: "Draft", status: "running", now: startedAt });
+    const run = state.runs["flow-loop"];
+    assert.equal(run.steps.draft.startedAt, startedAt);
+    visits.push(run.steps.draft.startedAt);
+    // A heartbeat for the same running visit must not move the camera token.
+    applyStepUpdate(state, "flow-loop", { stepId: "draft", status: "running", note: "still working", now: startedAt + 100 });
+    assert.equal(state.runs["flow-loop"].steps.draft.startedAt, startedAt);
+    applyStepUpdate(state, "flow-loop", { stepId: "draft", status: "done", now: startedAt + 200 });
+  }
+  assert.equal(new Set(visits).size, visits.length);
+  assert.ok(state.runs["flow-loop"].history.length <= 40);
+});
+
 test("ui-state run methods persist across reopen, clear explicitly, and expire stale runs", async () => {
   const root = await mkdtemp(join(tmpdir(), "dflow-runs-"));
   const store = new UiStateStore(root);

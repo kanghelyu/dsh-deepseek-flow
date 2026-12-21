@@ -853,11 +853,9 @@ function Studio({ connection, sessionId, language }) {
     ? liveRun.currentStepId
     : null;
   // A retry or feedback loop can run the same step id again within one run.
-  // Count its running visits so the camera follows every visit, not just the first.
-  const autoFocusVisit = autoFocusStepId && Array.isArray(liveRun.history)
-    ? liveRun.history.reduce((count, event) => count
-      + (event?.stepId === autoFocusStepId && event?.status === "running" ? 1 : 0), 0)
-    : 0;
+  // startedAt changes on each new running visit and stays stable across
+  // heartbeats, even when the bounded history has already rolled over.
+  const autoFocusVisit = autoFocusStepId ? liveRun.steps?.[autoFocusStepId]?.startedAt ?? 0 : 0;
   autoFocusStepIdRef.current = autoFocusStepId;
   useEffect(() => {
     if (!autoFocusStepId || !currentId || !flowInstance || hubOpen) return undefined;
