@@ -2,6 +2,19 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.12.0] - 2026-12-23
+
+### Added
+
+- **Download counts in the Workflow Hub.** The catalog now publishes a `stats.json` overlay at [the Hub site](https://kanghelyu.org/deepseek-flow-hub/stats.json), built from GitHub's cumulative release-asset download counts. The Hub merges those counts into every workflow entry (`downloads`), shows a compact counter on each card and the exact total in the detail view. A workflow with no published statistics yet shows no number; a measured zero is shown as `0`. Statistics are strictly advisory: a missing, slow or malformed `stats.json` never blocks browsing or installing.
+- **Counted installs and previews.** For the official catalog the plugin now fetches the workflow bundle from its release asset first, so installing or previewing a release increments the count GitHub reports for that release; if the asset is unavailable it falls back to the raw/jsDelivr copy of the same checksum-verified bytes. Counts accumulate over time and only cover downloads made through the counted release-asset path (the Hub site always uses it; plugin versions before 0.12.0 fetched the raw copy and are not counted).
+- **Sorting and fuzzy search.** The Hub toolbar gains a sort selector — **Hot** (default: downloads, then newest, then name), **Newest**, **Relevance** and **Name** — plus a fuzzy search that ignores case, accents and punctuation, matches every token across name, id, tags, category, description, author and language, and tolerates prefixes, substrings, small typos and subsequences. Typing switches to relevance ranking automatically and clearing returns to Hot unless the user picked a sort; the category filter still scopes the result list.
+- **Release pipeline and public site.** The Hub repository publishes counted `catalog-bundles` release assets; its Pages workflow folds GitHub's cumulative asset counters into `stats.json` every 30 minutes and deploys it with the site at https://kanghelyu.org/deepseek-flow-hub/ (a build artifact, never committed to the protected `main` branch). The public site now ships the same search/sort logic and download counters as the plugin and reads its same-origin `stats.json` first.
+
+### Tests
+
+- Added unit coverage for stats validation/merging, release-asset URLs and counted-install fallbacks, search ranking and sort semantics, copy and UI state; the Hub UI smoke suite now exercises sorting, fuzzy search and download badges.
+
 ## [0.11.4] - 2026-12-21
 
 ### Fixed

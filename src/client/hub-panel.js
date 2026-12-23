@@ -5,12 +5,19 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hubCopy, hubErrorText, isHubCatalogStale } from "./hub-copy.js";
+import {
+  HUB_SORT_OPTIONS, entryDownloadCount, formatHubDownloads, formatHubDownloadsExact,
+  hasHubQuery, rankHubWorkflows, suggestedHubSort
+} from "./hub-search.js";
 
 // A hoisted wrapper keeps the dependency-free offline bundle from reading
 // React before the entry module has initialized it.
 function e(...args) { return React.createElement(...args); }
 const HUB_REPOSITORY_URL = "https://github.com/kanghelyu/deepseek-flow-hub";
 const HUB_LICENSE_OPTIONS = ["MITNC-1.0", "MIT", "Apache-2.0", "CC-BY-4.0"];
+const SORT_COPY_KEYS = Object.freeze({
+  hot: "sortHot", newest: "sortNewest", relevance: "sortRelevance", name: "sortName"
+});
 
 // Shared by the Studio toolbar and the browser fixture. The Hub is an in-app
 // view, never a separate window: the active Studio view keeps its toolbar,
@@ -50,6 +57,40 @@ function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function downloadIcon() {
+  return e("svg", {
+    className: "df-hub-download-icon", viewBox: "0 0 12 12", width: "11", height: "11",
+    "aria-hidden": "true", focusable: "false"
+  }, e("path", {
+    d: "M6 1.5v6.1M3.6 5.2 6 7.6l2.4-2.4M2.2 9.8h7.6",
+    fill: "none", stroke: "currentColor", strokeWidth: "1.35",
+    strokeLinecap: "round", strokeLinejoin: "round"
+  }));
+}
+
+// Compact measured-download stat for catalog cards. Unmeasured entries render
+// nothing at all so hosts without stats keep the original card layout.
+function downloadBadge(entry, copy) {
+  const downloads = entryDownloadCount(entry);
+  if (downloads === null) return null;
+  const exact = formatHubDownloadsExact(downloads);
+  const label = copy.downloadsCount(exact);
+  return e("span", {
+    className: "df-hub-downloads", role: "img", title: label, "aria-label": label
+  }, downloadIcon(), e("span", { "aria-hidden": "true" }, formatHubDownloads(downloads)));
+}
+
+// Detail metric cell: exact measured count, or nothing when unmeasured.
+function downloadMeta(entry, copy) {
+  const downloads = entryDownloadCount(entry);
+  if (downloads === null) return null;
+  const exact = formatHubDownloadsExact(downloads);
+  return e("div", { className: "df-hub-meta-downloads" },
+    e("span", null, copy.downloads),
+    e("strong", { title: copy.downloadsCount(exact) }, exact)
+  );
 }
 
 function parseTags(value) {
@@ -95,6 +136,8 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
   const [catalogError, setCatalogError] = useState("");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
+  const [sort, setSort] = useState("hot");
+  const [sortPinned, setSortPinned] = useState(false);
   const [selection, setSelection] = useState(null);
   const [preview, setPreview] = useState(null);
   const [previewState, setPreviewState] = useState("idle");
@@ -280,19 +323,14 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
     return Array.from(seen).sort();
   }, [workflows]);
 
+  // "Hot" is the default; relevance is selected automatically while a query is
+  // being typed unless the user pinned a sort manually.
+  const effectiveSort = useMemo(() => suggestedHubSort(query, sort, sortPinned), [query, sort, sortPinned]);
+
   const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return workflows.filter((item) => {
-      if (category !== "all" && item.category !== category) return false;
-      if (!needle) return true;
-      const haystack = [
-        item.id, item.name, item.description, item.category,
-        item.author?.name, item.author?.github,
-        ...(Array.isArray(item.tags) ? item.tags : [])
-      ].filter(Boolean).join(" ").toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [workflows, query, category]);
+    const scoped = category === "all" ? workflows : workflows.filter((item) => item.category === category);
+    return rankHubWorkflows(scoped, { query, sort: effectiveSort });
+  }, [workflows, query, category, effectiveSort]);
 
   const installedFor = (workflowId) => (catalog?.installed ?? []).find((item) => item.workflowId === workflowId) ?? null;
   const selectedEntry = selection ? workflows.find((item) => item.id === selection.id) ?? null : null;
@@ -300,6 +338,16 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
   function changeTab(next) {
     if (busyRef.current || next === tab) return;
     setTab(next);
+  }
+
+  function changeQuery(next) {
+    setQuery(next);
+    setSort((current) => suggestedHubSort(next, current, sortPinned));
+  }
+
+  function changeSort(next) {
+    setSort(next);
+    setSortPinned(true);
   }
 
   function selectEntry(entry) {
@@ -549,7 +597,7 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
           e("input", {
             id: "df-hub-search", type: "search", value: query, autoComplete: "off",
             placeholder: copy.searchPlaceholder, "aria-label": copy.searchLabel,
-            onChange: (event) => setQuery(event.target.value)
+            onChange: (event) => changeQuery(event.target.value)
           })
         ),
         e("label", { className: "df-hub-sr", htmlFor: "df-hub-category" }, copy.category),
@@ -559,6 +607,13 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
         },
           e("option", { value: "all" }, copy.allCategories),
           categories.map((item) => e("option", { key: item, value: item }, copy.categoryNames[item] ?? item))
+        ),
+        e("div", { className: "df-hub-sort" },
+          e("label", { htmlFor: "df-hub-sort" }, copy.sortLabel),
+          e("select", {
+            id: "df-hub-sort", value: effectiveSort,
+            onChange: (event) => changeSort(event.target.value)
+          }, HUB_SORT_OPTIONS.map((option) => e("option", { key: option, value: option }, copy[SORT_COPY_KEYS[option]])))
         ),
         e("span", { className: "df-hub-count" }, copy.resultsCount(filtered.length, workflows.length)),
         e("button", {
@@ -573,7 +628,8 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
             e("div", { className: "df-hub-list", role: "list", "aria-label": copy.tabBrowse },
               filtered.length === 0
                 ? e("div", { className: "df-hub-list-empty" },
-                    e("strong", null, copy.noMatches), e("span", null, copy.noMatchesHint))
+                    e("strong", null, copy.noMatches), e("span", null, copy.noMatchesHint),
+                    hasHubQuery(query) ? e("span", { className: "df-hub-fuzzy-hint" }, copy.fuzzySearchHint) : null)
                 : filtered.map((entry) => {
                     const record = installedFor(entry.id);
                     const selected = selection?.id === entry.id;
@@ -594,7 +650,8 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
                       e("div", { className: "df-hub-card-meta" },
                         e("span", null, `@${entry.author?.github ?? "community"}`),
                         e("span", null, copy.categoryNames[entry.category] ?? entry.category),
-                        e("span", null, `v${entry.latest}`)
+                        e("span", null, `v${entry.latest}`),
+                        downloadBadge(entry, copy)
                       ),
                       Array.isArray(entry.tags) && entry.tags.length > 0
                         ? e("div", { className: "df-hub-tags" }, entry.tags.slice(0, 4).map((tag) => e("span", { key: tag, className: "df-hub-tag" }, tag)))
@@ -633,6 +690,7 @@ export function HubPanel({ call, language, sessionId, initialFlowId, flows, onIn
       e("div", { className: "df-hub-metas" },
         e("div", null, e("span", null, copy.licenseLabel), e("strong", null, entry.license)),
         e("div", null, e("span", null, copy.category), e("strong", null, copy.categoryNames[entry.category] ?? entry.category)),
+        downloadMeta(entry, copy),
         release ? e("div", null, e("span", null, copy.minPluginLabel), e("strong", null, `v${release.minPluginVersion}`)) : null,
         release ? e("div", null, e("span", null, copy.publishedLabel), e("strong", null, formatDate(release.publishedAt, language))) : null,
         release ? e("div", null, e("span", null, copy.sizeLabel), e("strong", null, formatSize(release.size))) : null

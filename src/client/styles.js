@@ -303,6 +303,8 @@ export const styles = String.raw`
 .df-hub-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .df-hub-search{flex:1 1 260px;min-width:190px}
 .df-hub-search input{width:100%}
+.df-hub-sort{display:flex;align-items:center;gap:6px;color:var(--df-ink-2);font-size:11.5px;white-space:nowrap;flex:none}
+.df-hub-sort label{font-weight:600}
 .df-hub-view input[type="text"],.df-hub-view input[type="search"],.df-hub-view select,.df-hub-view textarea{box-sizing:border-box;border:1px solid var(--df-border-strong);border-radius:8px;background:var(--df-layer);color:var(--df-ink);padding:7px 9px;outline:0;min-height:34px}
 .df-hub-view input[type="text"]:focus,.df-hub-view input[type="search"]:focus,.df-hub-view select:focus,.df-hub-view textarea:focus{border-color:var(--df-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--df-accent) 16%,transparent)}
 .df-hub-view input::placeholder,.df-hub-view textarea::placeholder{color:color-mix(in srgb,var(--df-ink-2) 72%,transparent)}
@@ -318,8 +320,10 @@ export const styles = String.raw`
 .df-hub-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 .df-hub-card-name{font-size:13.5px;line-height:1.35;font-weight:700;overflow-wrap:anywhere}
 .df-hub-card-desc{margin:0;color:var(--df-ink-2);font-size:11.5px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.df-hub-card-meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--df-ink-2);font-size:10.5px}
+.df-hub-card-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--df-ink-2);font-size:10.5px}
 .df-hub-card-meta span:not(:last-child)::after{content:"·";margin-left:8px;opacity:.55}
+.df-hub-downloads{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border:1px solid color-mix(in srgb,var(--df-accent) 24%,var(--df-border));border-radius:999px;background:color-mix(in srgb,var(--df-accent) 8%,var(--df-layer));color:var(--df-accent);font-size:10px;line-height:1.3;font-weight:700;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.df-hub-download-icon{display:block;flex:none}
 .df-hub-tags{display:flex;gap:5px;flex-wrap:wrap}
 .df-hub-tag{font-size:10px;line-height:1.2;padding:3px 7px;border-radius:999px;background:var(--df-layer-2);border:1px solid var(--df-border);color:var(--df-ink-2);white-space:nowrap}
 .df-hub-badge{font-size:10px;line-height:1.2;padding:4px 7px;border-radius:999px;white-space:nowrap;font-weight:700;flex:none;border:1px solid transparent}
@@ -327,6 +331,7 @@ export const styles = String.raw`
 .df-hub-badge.is-update{color:var(--df-accent);background:color-mix(in srgb,var(--df-accent) 11%,var(--df-layer));border-color:color-mix(in srgb,var(--df-accent) 34%,var(--df-border))}
 .df-hub-list-empty{display:flex;flex-direction:column;gap:5px;padding:24px 14px;border:1px dashed var(--df-border-strong);border-radius:12px;color:var(--df-ink-2);font-size:12px;text-align:center}
 .df-hub-list-empty strong{color:var(--df-ink)}
+.df-hub-fuzzy-hint{font-size:11px;line-height:1.5;color:var(--df-ink-2);padding-top:2px}
 .df-hub-detail{border:1px solid var(--df-border);border-radius:14px;background:var(--df-layer);padding:18px;min-width:0;min-height:300px}
 .df-hub-detail-empty{display:grid;place-items:center;min-height:260px;color:var(--df-ink-2);font-size:12px}
 .df-hub-detail-inner{display:flex;flex-direction:column;gap:12px;min-width:0}
@@ -340,6 +345,7 @@ export const styles = String.raw`
 .df-hub-metas>div{display:flex;flex-direction:column;gap:3px;padding:8px 9px;border:1px solid var(--df-border);border-radius:9px;background:var(--df-layer-2);min-width:0}
 .df-hub-metas span{font-size:10px;color:var(--df-ink-2);line-height:1.3}
 .df-hub-metas strong{font-size:11.5px;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
+.df-hub-meta-downloads strong{font-variant-numeric:tabular-nums}
 .df-hub-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--df-border);background:var(--df-layer-2);font-size:12px;line-height:1.55;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
 .df-hub-banner>div{min-width:0;flex:1}
 .df-hub-banner p{margin:3px 0 0}

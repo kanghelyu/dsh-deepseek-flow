@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.11.4（滚轮缩放导航与运行步骤自动聚焦；项目采用 MITNC-1.0 许可证，工作流发布默认选择 MITNC-1.0；工作流市场已嵌入 DeepSeek Flow 工作区，用 Studio / 工作流市场 开关切换）
+> 版本：0.12.0（工作流市场新增下载量、最热/最新/相关度/名称排序与模糊搜索，并接入可计数的 release 资产与 stats.json 统计管道；滚轮缩放导航与运行步骤自动聚焦；项目采用 MITNC-1.0 许可证，工作流发布默认选择 MITNC-1.0；工作流市场已嵌入 DeepSeek Flow 工作区，用 Studio / 工作流市场 开关切换）
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -16,7 +16,7 @@
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境）：
-dsh plugin --profile web add "file:/path/to/deepseek-flow-0.11.4.tgz"
+dsh plugin --profile web add "file:/path/to/deepseek-flow-0.12.0.tgz"
 ```
 
 ### 第 2 步：重启 dsh web

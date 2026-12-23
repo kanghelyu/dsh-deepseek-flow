@@ -1,6 +1,6 @@
 {
   "name": "deepseek-flow",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "description": "DeepSeek Flow — Markdown-first visual workflow plugin for DeepSeek Harness with a review-gated public Workflow Hub, DSF-* Skills, live Studio run progress, recoverable version history, next-run candidate RSI, executable Boolean gates, and an optional resident Skill mode.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

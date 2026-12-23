@@ -4,6 +4,7 @@ import React, { useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { HubPanel, HubViewSwitch } from "../src/client/hub-panel.js";
 import { styles } from "../src/client/styles.js";
+import { mergeHubDownloads } from "../src/client/hub-search.js";
 
 const style = document.createElement("style");
 style.textContent = styles + `
@@ -27,7 +28,7 @@ const beta = {
   id: "beta-builder", name: "Beta Release Builder", description: "A practical release checklist workflow with review gates and handoffs.", category: "engineering",
   tags: ["release", "ci"], license: "Apache-2.0", author: { github: "octocat" }, latest: "2.0.0",
   versions: [
-    { version: "2.0.0", publishedAt: "2026-12-18T12:00:00.000Z", minPluginVersion: "0.10.0", checksum: checksumB, size: 4096, path: "packages/beta-builder/2.0.0.json" }
+    { version: "2.0.0", publishedAt: "2026-12-21T12:00:00.000Z", minPluginVersion: "0.10.0", checksum: checksumB, size: 4096, path: "packages/beta-builder/2.0.0.json" }
   ]
 };
 const catalog = { repositoryUrl: "https://github.com/kanghelyu/deepseek-flow-hub", pluginVersion: "0.10.0", workflows: [alpha, beta] };
@@ -35,6 +36,10 @@ const catalog = { repositoryUrl: "https://github.com/kanghelyu/deepseek-flow-hub
 const state = {
   failCatalog: false, failPreview: false, failSubmissions: false, failUpload: false, failUploadCode: null, blockInstall: false, unrecordedUpload: false,
   uploadDelay: 0, catalogForces: [], calls: [], installedEvents: [],
+  // Measured downloads served through hubCatalog's stats/catalog merge. Tests can
+  // set an entry to null (unmeasured) or flip legacyHost to omit downloads/stats.
+  downloads: { "alpha-flow": 1280, "beta-builder": 0 },
+  legacyHost: false,
   installed: [{ workflowId: "alpha-flow", localFlowId: "hub--alpha-flow", version: "1.0.0", revision: 3, modified: false }],
   submissions: [
     { id: "s0", prNumber: 17, workflowId: "beta-builder", version: "2.0.0", name: "Beta Release Builder", status: "merged", submittedAt: "2026-12-17T10:00:00.000Z", updatedAt: "2026-12-18T10:00:00.000Z", prUrl: "https://github.com/kanghelyu/deepseek-flow-hub/pull/17" }
@@ -53,15 +58,38 @@ const compareSemver = (a, b) => {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
+// Mirrors the Host's hubCatalog result: measured download counts are merged
+// from the stats document into catalog entries; older Hosts send neither.
+const hubCatalogPayload = () => {
+  const stats = state.legacyHost ? null : {
+    schema: 1,
+    generatedAt: "2026-12-22T08:00:00.000Z",
+    workflows: Object.fromEntries(
+      Object.entries(state.downloads)
+        .filter(([, downloads]) => typeof downloads === "number")
+        .map(([id, downloads]) => [id, {
+          downloads,
+          versions: id === "alpha-flow" ? { "1.2.0": 1180, "1.0.0": 100 } : { "2.0.0": 0 }
+        }])
+    )
+  };
+  const workflows = state.legacyHost
+    ? clone(catalog.workflows)
+    : mergeHubDownloads(clone(catalog.workflows), stats);
+  return {
+    catalog: { ...clone(catalog), workflows },
+    installed: clone(state.installed), stale: false, pluginVersion: "0.10.0",
+    repositoryUrl: catalog.repositoryUrl,
+    ...(stats ? { stats } : {})
+  };
+};
+
 const call = async (endpoint, request = {}) => {
   state.calls.push({ endpoint, request: clone(request) });
   if (endpoint === "hubCatalog") {
     if (request.force) state.catalogForces.push(request.force);
     if (state.failCatalog) throw new Error("HUB_UNAVAILABLE: offline fixture");
-    return {
-      catalog: clone(catalog), installed: clone(state.installed), stale: false, pluginVersion: "0.10.0",
-      repositoryUrl: catalog.repositoryUrl
-    };
+    return hubCatalogPayload();
   }
   if (endpoint === "hubPreviewInstall") {
     if (state.failPreview) throw new Error("HUB_DOWNLOAD_FAILED: preview fixture");

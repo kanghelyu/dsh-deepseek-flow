@@ -10,6 +10,9 @@ import { loadFlowDocuments } from "../lib/document-workflow.js";
 import { installHubPackage, registerTools } from "../lib/index.js";
 import { UiStateStore } from "../lib/ui-state.js";
 import {
+  HUB_MIRROR_BASE,
+  HUB_RAW_BASE,
+  HUB_SITE_BASE,
   buildHubIndex,
   buildWorkflowPackage,
   compareSemver,
@@ -18,6 +21,7 @@ import {
   stableStringify
 } from "../lib/hub-protocol.js";
 import { WorkflowHubService } from "../lib/hub-service.js";
+import { HUB_RELEASE_DOWNLOAD_BASE } from "../lib/hub-stats.js";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -50,6 +54,15 @@ async function startRegistry() {
     rawHits: 0,
     mirrorHits: 0,
     bundleHits: { raw: 0, mirror: 0 },
+    stats: null,
+    rawStatsStatus: 200,
+    mirrorStatsStatus: 200,
+    rawStatsBody: null,
+    mirrorStatsBody: null,
+    statsHits: { raw: 0, mirror: 0 },
+    releaseAssets: new Map(),
+    releaseStatus: 200,
+    releaseHits: 0,
     api: null,
     apiRequests: []
   };
@@ -85,6 +98,24 @@ async function startRegistry() {
           return res.end();
         }
         return sendBytes(res, 200, bytes, { etag });
+      }
+      const rawStats = u.pathname === "/raw/owner/repo/main/stats.json";
+      const mirrorStats = u.pathname === "/mirror/owner/repo@main/stats.json";
+      if (rawStats || mirrorStats) {
+        if (rawStats) state.statsHits.raw += 1; else state.statsHits.mirror += 1;
+        const status = rawStats ? state.rawStatsStatus : state.mirrorStatsStatus;
+        if (status !== 200) return sendJson(res, status, { message: `stats status ${status}` });
+        const override = rawStats ? state.rawStatsBody : state.mirrorStatsBody;
+        if (override !== null) return sendBytes(res, 200, Buffer.from(String(override), "utf8"));
+        if (!state.stats) return sendJson(res, 404, { message: "Not Found" });
+        return sendJson(res, 200, state.stats);
+      }
+      if (u.pathname.startsWith("/release-assets/")) {
+        state.releaseHits += 1;
+        if (state.releaseStatus !== 200) return sendJson(res, state.releaseStatus, { message: `release status ${state.releaseStatus}` });
+        const bytes = state.releaseAssets.get(u.pathname.slice("/release-assets/".length));
+        if (!bytes) return sendJson(res, 404, { message: "Not Found" });
+        return sendBytes(res, 200, bytes);
       }
       const rawPrefix = "/raw/owner/repo/main/workflows/";
       const mirrorPrefix = "/mirror/owner/repo@main/workflows/";
@@ -126,6 +157,7 @@ function publish(state, pkg) {
   };
   state.bundles.set(`/raw/owner/repo/main/${release.path}`, bytes);
   state.bundles.set(`/mirror/owner/repo@main/${release.path}`, bytes);
+  state.releaseAssets.set(`${pkg.id}_${pkg.version}.json`, bytes);
   const existing = state.index.workflows.find((entry) => entry.id === pkg.id);
   const entry = existing
     ? {
@@ -856,5 +888,214 @@ test("HTTP errors with large bodies are streamed only up to the diagnostic limit
   } finally {
     await registry.close();
     await new Promise((resolve) => huge.close(resolve));
+  }
+});
+
+test("catalog overlays measured download counts from stats.json and keeps a stale copy when stats go offline", async () => {
+  const registry = await startRegistry();
+  try {
+    const a = await setup(registry);
+    const brief = packageFor(await createFlow(a.tools, a.host));
+    publish(registry.state, brief);
+    const cleanupFlow = await createFlow(a.tools, a.host, "session-a", "Data Cleanup", "Clean tabular data before analysis.");
+    const cleanup = packageFor(cleanupFlow, {
+      workflowId: "data-cleanup",
+      name: "Data Cleanup",
+      version: "1.0.0",
+      description: "Clean tabular data before analysis.",
+      tags: ["data"],
+      category: "data"
+    });
+    publish(registry.state, cleanup);
+    registry.state.stats = {
+      schema: 1,
+      generatedAt: "2026-12-22T06:00:00.000Z",
+      workflows: {
+        "research-brief": { downloads: 1250, versions: { "1.0.0": 1250 } },
+        "not-in-catalog": { downloads: 9, versions: { "1.0.0": 9 } }
+      }
+    };
+
+    const first = await a.service.catalog({ sessionId: "session-a", force: true });
+    const byId = Object.fromEntries(first.catalog.workflows.map((entry) => [entry.id, entry]));
+    assert.equal(byId["research-brief"].downloads, 1250);
+    assert.equal(byId["data-cleanup"].downloads, null, "unmeasured workflows stay unknown instead of zero");
+    assert.deepEqual(first.stats, {
+      available: true,
+      generatedAt: "2026-12-22T06:00:00.000Z",
+      source: registry.rawBase + "/",
+      cached: false,
+      stale: false
+    });
+    assert.deepEqual(first.warnings, []);
+    assert.equal(registry.state.statsHits.raw, 1);
+
+    const cached = await a.service.catalog({ sessionId: "session-a" });
+    assert.equal(cached.stats.cached, true);
+    assert.equal(cached.stats.stale, false);
+    assert.equal(cached.catalog.workflows.find((entry) => entry.id === "research-brief").downloads, 1250);
+    assert.equal(registry.state.statsHits.raw, 1, "fresh stats cache avoids another request");
+
+    registry.state.stats.workflows["research-brief"] = { downloads: 1300, versions: { "1.0.0": 1300 } };
+    const refreshed = await a.service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(refreshed.catalog.workflows.find((entry) => entry.id === "research-brief").downloads, 1300);
+    assert.equal(refreshed.stats.cached, false);
+
+    registry.state.rawStatsStatus = 503;
+    registry.state.mirrorStatsStatus = 503;
+    const stale = await a.service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(stale.catalog.workflows.find((entry) => entry.id === "research-brief").downloads, 1300);
+    assert.equal(stale.stats.available, true);
+    assert.equal(stale.stats.cached, true);
+    assert.equal(stale.stats.stale, true);
+    assert.deepEqual(stale.warnings, [], "stats failures never leak into catalog warnings");
+  } finally {
+    await registry.close();
+  }
+});
+
+test("missing or malformed stats never block the catalog, and mirror stats are used as a fallback", async () => {
+  const registry = await startRegistry();
+  try {
+    const a = await setup(registry);
+    publish(registry.state, packageFor(await createFlow(a.tools, a.host)));
+
+    const missing = await a.service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(missing.catalog.workflows.length, 1);
+    assert.equal(missing.catalog.workflows[0].downloads, null);
+    assert.equal(missing.stats.available, false);
+    assert.equal(missing.stats.generatedAt, null);
+    assert.deepEqual(missing.warnings, []);
+
+    // Invalid JSON on raw, wrong schema on mirror: treated as unavailable.
+    registry.state.rawStatsBody = "{not json";
+    registry.state.mirrorStatsBody = JSON.stringify({ schema: 2, workflows: { "research-brief": { downloads: 5 } } });
+    const malformed = await a.service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(malformed.stats.available, false);
+    assert.equal(malformed.catalog.workflows[0].downloads, null);
+
+    // Raw fails, mirror serves valid stats.
+    registry.state.rawStatsBody = null;
+    registry.state.mirrorStatsBody = null;
+    registry.state.rawStatsStatus = 500;
+    registry.state.mirrorStatsStatus = 200;
+    registry.state.stats = {
+      schema: 1,
+      generatedAt: "2026-12-22T06:00:00.000Z",
+      workflows: { "research-brief": { downloads: 42, versions: { "1.0.0": 42 } } }
+    };
+    const fallback = await a.service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(fallback.stats.available, true);
+    assert.equal(fallback.stats.source, registry.mirrorBase + "/");
+    assert.equal(fallback.catalog.workflows[0].downloads, 42);
+    assert.equal(registry.state.statsHits.raw, 3);
+    assert.equal(registry.state.statsHits.mirror, 3);
+  } finally {
+    await registry.close();
+  }
+});
+
+test("official catalog fetches stats.json from the Pages site and never from protected main", async () => {
+  const registry = await startRegistry();
+  try {
+    const a = await setup(registry);
+    const brief = packageFor(await createFlow(a.tools, a.host));
+    publish(registry.state, brief);
+    const indexBytes = Buffer.from(JSON.stringify(registry.state.index), "utf8");
+    const stats = {
+      schema: 1,
+      generatedAt: "2026-12-23T08:00:00.000Z",
+      workflows: { "research-brief": { downloads: 7, versions: { "1.0.0": 7 } } }
+    };
+    const requested = [];
+    const fetchImpl = async (url) => {
+      requested.push(String(url));
+      if (String(url) === HUB_RAW_BASE + "/index.json") {
+        return new Response(indexBytes, { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (String(url) === HUB_SITE_BASE + "stats.json") {
+        return new Response(JSON.stringify(stats), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    };
+    const service = new WorkflowHubService(createHost(a.root), { fetchImpl, freshMs: 0, timeoutMs: 3000 });
+    assert.equal(service.officialRegistry, true);
+    assert.deepEqual(service._statsBases({ source: HUB_RAW_BASE + "/" }), [
+      HUB_SITE_BASE,
+      HUB_RAW_BASE + "/",
+      HUB_MIRROR_BASE + "/"
+    ]);
+    const catalog = await service.catalog({ sessionId: "session-a", force: true });
+    assert.equal(catalog.stats.available, true);
+    assert.equal(catalog.stats.source, HUB_SITE_BASE);
+    assert.equal(catalog.stats.cached, false);
+    assert.equal(catalog.catalog.workflows.find((entry) => entry.id === "research-brief").downloads, 7);
+    assert.deepEqual(requested, [HUB_RAW_BASE + "/index.json", HUB_SITE_BASE + "stats.json"]);
+    assert.equal(a.service.officialRegistry, false, "custom registries stay on their own bases");
+  } finally {
+    await registry.close();
+  }
+});
+
+test("installs prefer the counted GitHub release asset and fall back to catalog copies when it is missing or tampered", async () => {
+  const registry = await startRegistry();
+  try {
+    const a = await setup(registry, { downloadBase: `${registry.base}/release-assets/`, freshMs: 0 });
+    assert.equal(a.service.downloadBase, `${registry.base}/release-assets/`);
+    const custom = await setup(registry);
+    assert.equal(custom.service.downloadBase, null, "custom registries stay on their own bases by default");
+    assert.equal(new WorkflowHubService(createHost(a.root), {}).downloadBase, HUB_RELEASE_DOWNLOAD_BASE, "official catalog defaults to release assets");
+
+    const brief = packageFor(await createFlow(a.tools, a.host));
+    const release = publish(registry.state, brief);
+    const preview = await a.service.previewInstall({ sessionId: "session-a", workflowId: "research-brief" });
+    assert.equal(preview.bundle.checksum, release.release.checksum);
+    assert.equal(preview.bundle.cached, false);
+    assert.equal(registry.state.releaseHits, 1);
+    assert.equal(registry.state.bundleHits.raw, 0);
+    assert.equal(registry.state.bundleHits.mirror, 0);
+
+    const installed = await a.service.install({ sessionId: "session-a", workflowId: "research-brief" });
+    assert.equal(installed.ok, true);
+    assert.equal(installed.installed.checksum, release.release.checksum);
+    assert.equal(registry.state.releaseHits, 1, "install reuses the bundle cached by preview");
+
+    // Missing release asset: the raw catalog copy still installs.
+    const cleanupFlow = await createFlow(a.tools, a.host, "session-b", "Data Cleanup", "Clean tabular data before analysis.");
+    const cleanup = packageFor(cleanupFlow, {
+      workflowId: "data-cleanup",
+      name: "Data Cleanup",
+      version: "2.0.0",
+      description: "Clean tabular data before analysis.",
+      tags: ["data"],
+      category: "data"
+    });
+    const cleanupRelease = publish(registry.state, cleanup);
+    registry.state.releaseAssets.delete("data-cleanup_2.0.0.json");
+    const missing = await a.service.previewInstall({ sessionId: "session-b", workflowId: "data-cleanup" });
+    assert.equal(missing.bundle.checksum, cleanupRelease.release.checksum);
+    assert.equal(registry.state.releaseHits, 2);
+    assert.equal(registry.state.bundleHits.raw, 1);
+    assert.ok(missing.bundle.warnings.some((warning) => warning.includes("HTTP 404")));
+
+    // Tampered release asset: checksum verification rejects it and raw is used.
+    const thirdFlow = await createFlow(a.tools, a.host, "session-c", "Weekly Review", "Review the week against your goals.");
+    const third = packageFor(thirdFlow, {
+      workflowId: "weekly-review",
+      name: "Weekly Review",
+      version: "1.0.0",
+      description: "Review the week against your goals.",
+      tags: ["planning"],
+      category: "productivity"
+    });
+    const thirdRelease = publish(registry.state, third);
+    registry.state.releaseAssets.set("weekly-review_1.0.0.json", Buffer.from("tampered", "utf8"));
+    const tampered = await a.service.previewInstall({ sessionId: "session-c", workflowId: "weekly-review" });
+    assert.equal(tampered.bundle.checksum, thirdRelease.release.checksum);
+    assert.equal(registry.state.releaseHits, 3);
+    assert.equal(registry.state.bundleHits.raw, 2);
+    assert.ok(tampered.bundle.warnings.some((warning) => warning.includes("size mismatch")));
+  } finally {
+    await registry.close();
   }
 });

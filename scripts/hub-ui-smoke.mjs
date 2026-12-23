@@ -33,6 +33,19 @@ const step = async (name, fn) => {
 };
 const state = (name) => page.evaluate((key) => window.__state[key], name);
 const calls = (endpoint) => page.evaluate((name) => window.__state.calls.filter((item) => item.endpoint === name), endpoint);
+const cardNames = () => page.locator(".df-hub-card-name").allTextContents();
+const waitForOrder = async (names) => {
+  const expected = JSON.stringify(names);
+  await page.waitForFunction((value) => JSON.stringify(Array.from(document.querySelectorAll(".df-hub-card-name")).map((el) => el.textContent)) === value, expected);
+  assert.deepEqual(await cardNames(), names);
+};
+const alphaCard = () => page.locator(".df-hub-card", { hasText: "Alpha Research Loop" });
+const betaCard = () => page.locator(".df-hub-card", { hasText: "Beta Release Builder" });
+const refreshCatalog = async () => {
+  const before = (await state("catalogForces")).length;
+  await page.locator(".df-hub-refresh").click();
+  await page.waitForFunction((count) => window.__state.catalogForces.length > count && !document.querySelector(".df-hub-refresh")?.disabled, before);
+};
 
 try {
   await page.setContent("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head><body><div id='root'></div></body></html>");
@@ -82,6 +95,180 @@ try {
     assert.equal(await page.locator(".df-hub-card-name").innerText(), "Beta Release Builder");
     await page.locator("#df-hub-category").selectOption("all");
     await page.waitForFunction(() => document.querySelectorAll(".df-hub-card").length === 2);
+  });
+
+  await step("fuzzy search tolerates typos and auto-selects relevance while typing", async () => {
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot");
+    assert.deepEqual(await page.locator("#df-hub-sort option").allTextContents(), ["Hot", "Newest", "Relevance", "Name"]);
+    assert.equal(await page.locator("label[for=df-hub-sort]").innerText(), "Sort");
+    assert.equal(await page.locator("label[for=df-hub-sort]").isVisible(), true, "the sort label must be visible");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+
+    // Typo in the name: "reserch" still finds the Research workflow.
+    await page.locator("#df-hub-search").fill("reserch");
+    await waitForOrder(["Alpha Research Loop"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance", "typing auto-selects relevance");
+    assert.match(await page.locator(".df-hub-count").innerText(), /^1 of 2 workflows$/);
+
+    // Transposed letters reach the "alpha-flow" id, and the same typo inside a
+    // longer compound ("flwo" -> "workflow") also reaches Beta's description.
+    await page.locator("#df-hub-search").fill("flwo");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance");
+
+    // Abbreviation-style subsequence match.
+    await page.locator("#df-hub-search").fill("rsrch");
+    await waitForOrder(["Alpha Research Loop"]);
+
+    // Every token must match: "release" rules out Alpha, "checklist" keeps Beta.
+    await page.locator("#df-hub-search").fill("release checklist");
+    await waitForOrder(["Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance");
+
+    // Relevance ranks Beta first (strong release match) even though Alpha has
+    // more downloads and would lead under Hot.
+    await page.locator("#df-hub-search").fill("rele");
+    await waitForOrder(["Beta Release Builder", "Alpha Research Loop"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance");
+
+    // Clearing the query restores Hot and its downloads order.
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot", "clearing the query restores hot when not pinned");
+
+    // No entry satisfies both tokens: empty state plus typo-tolerance hint.
+    await page.locator("#df-hub-search").fill("alpha release");
+    await page.locator(".df-hub-list-empty").waitFor();
+    assert.equal(await page.locator(".df-hub-card").count(), 0);
+    assert.match(await page.locator(".df-hub-list-empty").innerText(), /No workflows match these filters/);
+    assert.match(await page.locator(".df-hub-fuzzy-hint").innerText(), /tolerates typos/);
+    assert.match(await page.locator(".df-hub-count").innerText(), /^0 of 2 workflows$/);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance");
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot");
+    assert.equal(await page.locator(".df-hub-fuzzy-hint").count(), 0, "the fuzzy hint only appears with an active query");
+  });
+
+  await step("sort control reorders results and a manual choice pins the sort", async () => {
+    await page.locator("#df-hub-sort").selectOption("newest");
+    await waitForOrder(["Beta Release Builder", "Alpha Research Loop"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "newest");
+
+    // A pinned sort survives query edits; Newest keeps Beta (2026-12-21) first.
+    await page.locator("#df-hub-search").fill("workflow");
+    await waitForOrder(["Beta Release Builder", "Alpha Research Loop"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "newest", "a manual sort choice is pinned while typing");
+    assert.match(await page.locator(".df-hub-count").innerText(), /^2 of 2 workflows$/);
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Beta Release Builder", "Alpha Research Loop"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "newest");
+
+    await page.locator("#df-hub-sort").selectOption("name");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "name");
+
+    // Relevance pinned with an empty query stays selected but falls back to Hot order.
+    await page.locator("#df-hub-sort").selectOption("relevance");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance");
+    await page.locator("#df-hub-search").fill("release");
+    await waitForOrder(["Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance", "pinned relevance is kept while typing");
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "relevance", "pinned relevance stays selected on clear");
+
+    // Picking Hot explicitly while a query is active keeps Hot order.
+    await page.locator("#df-hub-sort").selectOption("hot");
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot");
+    await page.locator("#df-hub-search").fill("rele");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot", "a manually pinned Hot stays Hot while typing");
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot");
+  });
+
+  await step("download counts show compact badges, exact tooltips and detail totals", async () => {
+    assert.equal(await page.locator(".df-hub-downloads").count(), 2);
+    const alphaBadge = alphaCard().locator(".df-hub-downloads");
+    assert.equal(await alphaBadge.innerText(), "1.3k");
+    assert.equal(await alphaBadge.getAttribute("title"), "1,280 downloads");
+    assert.equal(await alphaBadge.getAttribute("aria-label"), "1,280 downloads");
+    assert.equal(await alphaBadge.getAttribute("role"), "img");
+    const betaBadge = betaCard().locator(".df-hub-downloads");
+    assert.equal(await betaBadge.innerText(), "0", "a measured zero is shown");
+    assert.equal(await betaBadge.getAttribute("title"), "0 downloads");
+    assert.equal(await betaBadge.getAttribute("aria-label"), "0 downloads");
+
+    assert.equal(await page.locator(".df-hub-detail-title").innerText(), "Alpha Research Loop");
+    assert.equal(await page.locator(".df-hub-meta-downloads span").innerText(), "Downloads");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").innerText(), "1,280");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").getAttribute("title"), "1,280 downloads");
+    assert.equal(await page.locator(".df-hub-metas > div").count(), 6);
+
+    await betaCard().click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail-title")?.textContent === "Beta Release Builder");
+    assert.equal(await page.locator(".df-hub-meta-downloads span").innerText(), "Downloads");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").innerText(), "0");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").getAttribute("title"), "0 downloads");
+
+    await alphaCard().click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail-title")?.textContent === "Alpha Research Loop");
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Update to v1.2.0" && !document.querySelector(".df-hub-install")?.disabled);
+  });
+
+  await step("unmeasured and legacy hosts hide download UI without changing card layout", async () => {
+    // stats present but Beta has no measurement: its null downloads hides the badge.
+    await page.evaluate(() => { window.__state.downloads["beta-builder"] = null; });
+    await refreshCatalog();
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await page.locator(".df-hub-downloads").count(), 1);
+    assert.equal(await alphaCard().locator(".df-hub-downloads").innerText(), "1.3k");
+    assert.equal(await betaCard().locator(".df-hub-downloads").count(), 0, "null downloads render no badge");
+    assert.equal(await betaCard().locator(".df-hub-card-meta > span").count(), 3, "unmeasured cards keep the original meta row");
+    assert.doesNotMatch(await betaCard().locator(".df-hub-card-meta").innerText(), /downloads?/i);
+    await betaCard().click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail-title")?.textContent === "Beta Release Builder");
+    assert.equal(await page.locator(".df-hub-meta-downloads").count(), 0, "null downloads add no detail metric");
+    assert.equal(await page.locator(".df-hub-metas > div").count(), 5);
+    await alphaCard().click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail-title")?.textContent === "Alpha Research Loop");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").innerText(), "1,280");
+
+    // Restore Beta's measured zero.
+    await page.evaluate(() => { window.__state.downloads["beta-builder"] = 0; });
+    await refreshCatalog();
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-downloads").length === 2);
+    assert.equal(await betaCard().locator(".df-hub-downloads").innerText(), "0");
+
+    // An old Host returns no downloads field and no stats at all.
+    await page.evaluate(() => { window.__state.legacyHost = true; });
+    await refreshCatalog();
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-downloads").length === 0);
+    assert.equal(await page.locator(".df-hub-card").count(), 2);
+    // With no measurements Hot falls back to latest publish time, so Beta leads.
+    await waitForOrder(["Beta Release Builder", "Alpha Research Loop"]);
+    assert.equal(await page.locator(".df-hub-downloads").count(), 0);
+    assert.equal(await page.locator(".df-hub-meta-downloads").count(), 0);
+    assert.equal(await alphaCard().locator(".df-hub-card-meta > span").count(), 3);
+    assert.equal(await betaCard().locator(".df-hub-card-meta > span").count(), 3);
+    const legacyCatalog = (await calls("hubCatalog")).at(-1);
+    assert.equal(legacyCatalog.endpoint, "hubCatalog");
+    assert.equal(await page.locator(".df-hub-detail-title").innerText(), "Alpha Research Loop");
+    assert.equal(await page.locator(".df-hub-metas > div").count(), 5);
+
+    // Normal measured stats return: badges, detail counts and Hot order come back.
+    await page.evaluate(() => { window.__state.legacyHost = false; });
+    await refreshCatalog();
+    await page.waitForFunction(() => document.querySelectorAll(".df-hub-downloads").length === 2);
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
+    assert.equal(await alphaCard().locator(".df-hub-downloads").innerText(), "1.3k");
+    assert.equal(await betaCard().locator(".df-hub-downloads").innerText(), "0");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").innerText(), "1,280");
+    await page.waitForFunction(() => document.querySelector(".df-hub-install")?.textContent === "Update to v1.2.0" && !document.querySelector(".df-hub-install")?.disabled);
   });
 
   await step("version switching shows the correct label and warnings", async () => {
@@ -242,6 +429,29 @@ try {
     await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "公开工作流市场");
     assert.equal(await page.locator("#df-hub-tab-publish").innerText(), "发布");
     assert.equal(await page.locator("#df-hub-tab-submissions").innerText(), "我的提交");
+    assert.equal(await page.locator("label[for=df-hub-sort]").innerText(), "排序");
+    assert.equal(await page.locator("#df-hub-sort").inputValue(), "hot");
+    assert.deepEqual(await page.locator("#df-hub-sort option").allTextContents(), ["热门", "最新发布", "相关度", "名称"]);
+    const zhAlphaBadge = alphaCard().locator(".df-hub-downloads");
+    assert.equal(await zhAlphaBadge.innerText(), "1.3k");
+    assert.equal(await zhAlphaBadge.getAttribute("title"), "1,280 次下载");
+    assert.equal(await zhAlphaBadge.getAttribute("aria-label"), "1,280 次下载");
+    const zhBetaBadge = betaCard().locator(".df-hub-downloads");
+    assert.equal(await zhBetaBadge.innerText(), "0");
+    assert.equal(await zhBetaBadge.getAttribute("title"), "0 次下载");
+    // Earlier flows may leave another card selected; pick Alpha so the localized detail is checked.
+    await alphaCard().click();
+    await page.waitForFunction(() => document.querySelector(".df-hub-detail-title")?.textContent === "Alpha Research Loop");
+    assert.equal(await page.locator(".df-hub-meta-downloads span").innerText(), "下载");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").innerText(), "1,280");
+    assert.equal(await page.locator(".df-hub-meta-downloads strong").getAttribute("title"), "1,280 次下载");
+    // The empty state and the typo-tolerance hint are localized; clearing restores the list.
+    await page.locator("#df-hub-search").fill("alpha release");
+    await page.locator(".df-hub-list-empty").waitFor();
+    assert.match(await page.locator(".df-hub-list-empty").innerText(), /没有符合筛选条件的工作流/);
+    assert.match(await page.locator(".df-hub-fuzzy-hint").innerText(), /拼写容错/);
+    await page.locator("#df-hub-search").fill("");
+    await waitForOrder(["Alpha Research Loop", "Beta Release Builder"]);
     await page.evaluate(() => { window.__setLanguage("en"); });
     await page.waitForFunction(() => document.querySelector("#df-hub-title")?.textContent === "Public Workflow Hub");
   });

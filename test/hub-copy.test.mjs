@@ -45,3 +45,25 @@ test("Hub error codes and stale detection use structured codes", () => {
   }
   assert.equal(isHubCatalogStale(new Error("the catalog changed since the preview")), false);
 });
+
+test("Hub sort and download copy is localized in both languages", () => {
+  const en = hubCopy("en");
+  const zh = hubCopy("zh");
+  assert.equal(en.sortLabel, "Sort");
+  assert.equal(zh.sortLabel, "排序");
+  assert.deepEqual([en.sortHot, en.sortNewest, en.sortRelevance, en.sortName], ["Hot", "Newest", "Relevance", "Name"]);
+  assert.deepEqual([zh.sortHot, zh.sortNewest, zh.sortRelevance, zh.sortName], ["热门", "最新发布", "相关度", "名称"]);
+  assert.equal(en.downloads, "Downloads");
+  assert.equal(zh.downloads, "下载");
+  assert.equal(typeof en.downloadsCount, "function");
+  assert.equal(typeof zh.downloadsCount, "function");
+  assert.equal(en.downloadsCount("1,280"), "1,280 downloads");
+  assert.equal(zh.downloadsCount("1,280"), "1,280 次下载");
+  assert.equal(en.downloadsCount("0"), "0 downloads");
+  assert.equal(zh.downloadsCount("0"), "0 次下载");
+  assert.match(en.fuzzySearchHint, /typos/i);
+  assert.match(zh.fuzzySearchHint, /拼写容错/);
+  // The badge tooltip and the detail label stay distinct: compact card text vs exact total.
+  assert.match(en.fuzzySearchHint, /names, tags and descriptions/);
+  assert.match(zh.fuzzySearchHint, /名称、标签和说明/);
+});
