@@ -18,7 +18,11 @@ const cli = desktop ? ["--expose-internals", join(dirname(desktop), "resources",
   "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")] : [];
 if (desktop) env.ELECTRON_RUN_AS_NODE = "1";
 function launch(...args) {
-  return spawn(desktop ?? process.env.DSH_CLI ?? "dsh", [...cli, "web", ...args], {
+  const cliNode = process.env.DSH_CLI_NODE;
+  const cliEntry = process.env.DSH_CLI_ENTRY;
+  const command = cliNode && cliEntry ? cliNode : (desktop ?? process.env.DSH_CLI ?? "dsh");
+  const argv = cliNode && cliEntry ? [cliEntry, ...cli, "web", ...args] : [...cli, "web", ...args];
+  return spawn(command, argv, {
     cwd: home, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"]
   });
 }

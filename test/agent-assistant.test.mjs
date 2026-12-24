@@ -269,3 +269,38 @@ test("managed Harness reviews use caller delivery, host depth and the original p
   assert.equal(host.assistRuns.size, 0);
   assert.equal(host.assistControllers.size, 0);
 });
+
+test("final-output-only providers do not receive structured_output instructions and parse text JSON", async () => {
+  const parent = { id: "session-a" };
+  let spec;
+  let disposed = false;
+  const host = {
+    assistControllers: new Map(), assistRuns: new Map(),
+    agentCtx: {
+      agents: { get: () => parent },
+      subagents: {
+        getProvider: () => ({ capabilities: { agentOptions: true, agentPreset: true, depthLimit: true } }),
+        resolveMaxDepth: () => 1,
+        async startActivation(request) {
+          spec = request;
+          return {
+            childId: "final-output-review",
+            result: Promise.resolve({
+              stopReason: "completed",
+              output: [{ type: "text", text: JSON.stringify({ summary: "one warning", findings: [{ severity: "warning", documentId: "output", message: "ambiguous", suggestion: "clarify" }] }) }]
+            }),
+            dispose: async () => { disposed = true; }
+          };
+        }
+      }
+    }
+  };
+  const result = await runAgentAssist(host, {
+    requestId: "review-final-output", sessionId: parent.id, mode: "logic", flow: flowFixture()
+  });
+  assert.doesNotMatch(spec.prompt[0].text, /structured_output/);
+  assert.equal(spec.outputSchema, undefined);
+  assert.equal(result.findings[0].documentId, "output");
+  assert.equal(result.agent.runId, "final-output-review");
+  assert.ok(disposed);
+});

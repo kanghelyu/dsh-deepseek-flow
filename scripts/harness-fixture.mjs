@@ -147,6 +147,9 @@ class ScriptedModel extends LlmAdapter {
     const loaded = slash && plain.includes('First call `flow_use({"skill": "dsf-quality-check"})');
     const gates = active && messages.includes("Test the routing gate");
     let call = active && resident && calls[this.cursor++];
+    let finalJson;
+    const structuredOutput = Array.isArray(options.tools)
+      && options.tools.some((tool) => tool.name === "structured_output");
     if (loaded && !this.slashActivated) {
       this.slashActivated = true;
       call = ["flow_use", { skill: "dsf-quality-check" }];
@@ -154,15 +157,21 @@ class ScriptedModel extends LlmAdapter {
     if (gates) call = gateCalls[this.gateCursor++];
     if (messages.includes("Topology draft the user confirmed")) {
       const { id, ...topology } = topologyProjection(checks);
-      call = ["structured_output", { summary: "Checks topology reviewed", topology }];
+      const payload = { summary: "Checks topology reviewed", topology };
+      if (structuredOutput) call = ["structured_output", payload];
+      else finalJson = JSON.stringify(payload);
     }
     if (messages.includes("validate one DeepSeek Flow workflow")) {
-      call = ["structured_output", { summary: "One ambiguous instruction", findings: [{
+      const payload = { summary: "One ambiguous instruction", findings: [{
         severity: "warning", documentId: "facts", message: "Check evidence for dates", suggestion: "Require a dated source."
-      }] }];
+      }] };
+      if (structuredOutput) call = ["structured_output", payload];
+      else finalJson = JSON.stringify(payload);
     }
     if (messages.includes("rewrite only the Markdown document below")) {
-      call = ["structured_output", { summary: "Check date evidence", suggestedContent: "Routing gate: check all dates. Benchmark gate: require dated sources." }];
+      const payload = { summary: "Check date evidence", suggestedContent: "Routing gate: check all dates. Benchmark gate: require dated sources." };
+      if (structuredOutput) call = ["structured_output", payload];
+      else finalJson = JSON.stringify(payload);
     }
     if (typeof call === "string") {
       // Synchronize on an observed browser state, independent of machine speed.
@@ -184,9 +193,9 @@ class ScriptedModel extends LlmAdapter {
       yield { type: "finish", reason: { kind: "tool-calls" } };
     } else {
       const correct = plain.includes('"activeTargets":["fix"]') && plain.includes('"activeTargets":["accept"]');
-      const text = gates ? (correct ? "Gate routing passed" : "Gate routing failed")
+      const text = finalJson ?? (gates ? (correct ? "Gate routing passed" : "Gate routing failed")
         : slash ? (loaded ? "Slash skill loaded" : "Slash skill missing")
-        : !active ? "Flow test" : resident ? "Fixture complete" : "Resident prompt missing";
+        : !active ? "Flow test" : resident ? "Fixture complete" : "Resident prompt missing");
       yield { type: "block-start", index, blockType: "text" };
       yield { type: "text-delta", index, text };
       yield { type: "block-end", index, block: { type: "text", text } };
