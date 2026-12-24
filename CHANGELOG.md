@@ -15,6 +15,10 @@ All notable changes to DeepSeek Flow are documented in this file.
 
 - Added unit coverage for stats validation/merging, release-asset URLs and counted-install fallbacks, search ranking and sort semantics, copy and UI state; the Hub UI smoke suite now exercises sorting, fuzzy search and download badges.
 
+### Documentation (post-release, 2026-12-24)
+
+- **Published to npm.** `deepseek-flow@0.12.0` is now available on npm. The Quick start in both READMEs and both user guides replaces the former "do not install from npm" warning with the verified npm command, `dsh plugin --profile web add deepseek-flow@0.12.0`; GitHub source and release/local tarballs remain supported. The npm registry's bundled README for `0.12.0` is the release-time snapshot and does not include this post-release documentation update.
+
 ## [0.11.4] - 2026-12-21
 
 ### Fixed

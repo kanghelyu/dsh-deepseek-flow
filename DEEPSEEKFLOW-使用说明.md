@@ -9,13 +9,16 @@
 
 ### 第 1 步：安装
 
-> **请勿通过 npm 安装本插件。** npm 上只有旧版本（0.4.0），仅支持旧版插件，请勿使用。请使用下方的 GitHub 源码安装，或 release / 本地 tarball。
+DeepSeek Flow **0.12.0** 已发布到 npm（2026-12-24）。
 
 ```bash
-# 在线安装
+# npm 安装
+dsh plugin --profile web add deepseek-flow@0.12.0
+
+# GitHub 源码在线安装
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
-# 如果无法访问 GitHub（离线环境）：
+# 如果无法访问 GitHub（离线环境，使用 release / 本地 tarball）：
 dsh plugin --profile web add "file:/path/to/deepseek-flow-0.12.0.tgz"
 ```
 

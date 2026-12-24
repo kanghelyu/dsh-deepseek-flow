@@ -49,10 +49,13 @@ DeepSeek Flow 把一份 `WORKFLOW.md` 和各步骤的 `STEP.md` 变成 DeepSeek 
 
 ## 快速开始
 
-> [!WARNING]
-> **请勿通过 npm 安装 DeepSeek Flow。** npm 上只有旧版本插件（`0.4.0`），仅支持旧版，请勿使用。请使用下方 GitHub 源码安装，或使用 release / 本地 tarball 安装。
+DeepSeek Flow **0.12.0** 已发布到 npm（2026-12-24）。从 npm 安装到 Web profile：
 
-安装到 Web profile：
+```bash
+dsh plugin --profile web add deepseek-flow@0.12.0
+```
+
+也可以直接从 GitHub 源码安装（同样支持 release / 本地 tarball）：
 
 ```bash
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"

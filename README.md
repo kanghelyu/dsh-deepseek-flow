@@ -49,10 +49,13 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 
 ## Quick start
 
-> [!WARNING]
-> **Do not install DeepSeek Flow from npm.** The npm registry only hosts an old version (`0.4.0`) of this plugin and must not be used. Install from the GitHub source below, or from a release/local tarball.
+DeepSeek Flow **0.12.0** is published to npm (2026-12-24). Install from npm into the Web profile:
 
-Install from GitHub into the Web profile:
+```bash
+dsh plugin --profile web add deepseek-flow@0.12.0
+```
+
+Or install straight from the GitHub source (release and local tarballs are also supported):
 
 ```bash
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
