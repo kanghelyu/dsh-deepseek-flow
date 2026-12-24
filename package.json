@@ -68,6 +68,9 @@
     "smoke": "node scripts/client-smoke.mjs",
     "check": "node --test test/*.test.mjs && node scripts/build.mjs && node scripts/client-smoke.mjs"
   },
+  "engines": {
+    "dsh": ">=0.3.0-rc.4"
+  },
   "dependencies": {
     "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.2",
     "zod": "^4.4.3"
