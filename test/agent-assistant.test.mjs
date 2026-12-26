@@ -149,15 +149,15 @@ test("whole-workflow optimization mode is rejected before starting a child Agent
   assert.equal(started, 0);
 });
 
-test("explicit assistant selection with provider outranks host config and session default", async () => {
+test("explicit assistant selection with provider outranks host config and session default through startActivation", async () => {
   let startRequest;
   const host = {
     agentCtx: {
       agents: { get: () => ({ id: "session-a" }) },
       subagents: {
         list: () => ["spawn"],
-        getProvider: () => ({ capabilities: {} }),
-        async start(_provider, request) {
+        getProvider: () => ({ capabilities: { agentOptions: true, outputSchema: true } }),
+        async startActivation(request) {
           startRequest = request;
           return {
             id: "child-agent",
@@ -185,6 +185,9 @@ test("explicit assistant selection with provider outranks host config and sessio
   });
   assert.equal(startRequest.agentOptions.provider, "other-provider");
   assert.equal(startRequest.agentOptions.model, "chosen-model");
+  assert.equal(startRequest.provider, "spawn");
+  assert.equal(startRequest.delivery, "caller");
+  assert.ok(startRequest.outputSchema);
 });
 
 test("cancel aborts the active child Agent and still disposes its run", async () => {
@@ -303,4 +306,69 @@ test("final-output-only providers do not receive structured_output instructions 
   assert.equal(result.findings[0].documentId, "output");
   assert.equal(result.agent.runId, "final-output-review");
   assert.ok(disposed);
+});
+
+test("final-output-only providers do not receive agentOptions for logic or optimize", async () => {
+  const parent = { id: "session-a" };
+  const capabilities = { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false };
+  const requests = [];
+  let disposed = 0;
+  const host = {
+    assistControllers: new Map(), assistRuns: new Map(),
+    assistantProvider: "codex",
+    ctx: {
+      get: (name) => name === "agentDefaultModel"
+        ? { currentSelection: async () => ({ provider: "opg", model: "deepseek-v4.1-flash" }) }
+        : undefined
+    },
+    agentCtx: {
+      agents: { get: () => parent },
+      subagents: {
+        getProvider: () => ({ capabilities }),
+        resolveMaxDepth: () => 1,
+        async startActivation(request) {
+          const isLogic = request.label.includes("logic");
+          requests.push(request);
+          // Mirror the real DSH rc.5 capability gate before admitting a request.
+          for (const [field, capability] of [["agentOptions", "agentOptions"], ["outputSchema", "outputSchema"], ["maxDepth", "depthLimit"]]) {
+            if (request[field] !== undefined && !capabilities[capability]) {
+              const error = new Error(`UNSUPPORTED_CAPABILITY ${field}`);
+              error.code = "UNSUPPORTED_CAPABILITY";
+              throw error;
+            }
+          }
+          return {
+            childId: "final-output-review",
+            result: Promise.resolve({
+              stopReason: "completed",
+              output: [{ type: "text", text: JSON.stringify(isLogic
+                ? { summary: "one warning", findings: [] }
+                : { summary: "tightened", suggestedContent: "# Tightened" }) }]
+            }),
+            async dispose() { disposed += 1; }
+          };
+        }
+      }
+    }
+  };
+
+  const logic = await runAgentAssist(host, {
+    requestId: "final-output-logic", sessionId: parent.id, mode: "logic", flow: flowFixture()
+  });
+  const optimize = await runAgentAssist(host, {
+    requestId: "final-output-optimize", sessionId: parent.id, mode: "optimize", target: "input", flow: flowFixture()
+  });
+
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.equal(request.provider, "codex");
+    assert.equal(request.agentPreset, undefined);
+    assert.equal(request.agentOptions, undefined);
+    assert.equal(request.outputSchema, undefined);
+    assert.equal(request.maxDepth, undefined);
+    assert.doesNotMatch(request.prompt[0].text, /structured_output/);
+  }
+  assert.equal(logic.agent.runId, "final-output-review");
+  assert.equal(optimize.agent.runId, "final-output-review");
+  assert.equal(disposed, 2);
 });
