@@ -1,6 +1,6 @@
 # DeepSeek Flow User Guide
 
-> Version: 0.12.0 (Workflow Hub download counts, Hot/Newest/Relevance/Name sorting and fuzzy search on the counted release-asset pipeline, on top of wheel-zoom navigation and automatic running-step focus, MITNC-1.0 licensing with MITNC-1.0 as the default workflow upload license, plus the embedded Public Workflow Hub with reviewed, checksum-verified installs and opt-in publishing, Markdown-driven live Studio execution, recoverable version history and restore, one-run candidate RSI with automatic rollback, atomic save transactions, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
+> Version: 0.12.1 (DSH provider compatibility: gate model overrides on advertised agentOptions capabilities and normalize final-output-only subagent responses; includes the 0.12.0 Workflow Hub download counts, sorting and fuzzy search, wheel-zoom navigation, running-step focus, MITNC-1.0 licensing, embedded Hub, live Studio execution, version history and restore, one-run candidate RSI, atomic saves, DSF Skills, resident Skill mode, benchmark-gate prompts, and real Harness host end-to-end coverage).
 > In one sentence: install the plugin, say "build a workflow", and the workflow becomes an editable, writable, synchronized diagram.
 
 ---
@@ -18,10 +18,10 @@ It handles **editing the flow + syncing documents + AI review/optimization + pro
 
 ## 2. Install (one command)
 
-DeepSeek Flow **0.12.0** is published to npm (2026-12-24). Install from npm:
+DeepSeek Flow **0.12.1** is available from its GitHub release. npm currently serves **0.12.0** (2026-12-24). Install the current release:
 
 ```bash
-dsh plugin --profile web add deepseek-flow@0.12.0
+dsh plugin --profile web add https://github.com/kanghelyu/dsh-deepseek-flow/releases/download/v0.12.1/deepseek-flow.tgz
 ```
 
 Or install straight from the GitHub source (release and local tarballs are also supported):

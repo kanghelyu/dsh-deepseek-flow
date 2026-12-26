@@ -49,10 +49,10 @@ It is intentionally an editor—not a workflow runtime. DeepSeek Flow helps you 
 
 ## Quick start
 
-DeepSeek Flow **0.12.0** is published to npm (2026-12-24). Install from npm into the Web profile:
+DeepSeek Flow **0.12.1** is available from its GitHub release. npm currently serves **0.12.0** (2026-12-24). Install the current release into the Web profile:
 
 ```bash
-dsh plugin --profile web add deepseek-flow@0.12.0
+dsh plugin --profile web add https://github.com/kanghelyu/dsh-deepseek-flow/releases/download/v0.12.1/deepseek-flow.tgz
 ```
 
 Or install straight from the GitHub source (release and local tarballs are also supported):
