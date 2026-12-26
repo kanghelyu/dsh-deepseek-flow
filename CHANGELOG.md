@@ -2,6 +2,17 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.12.1] - 2026-12-26
+
+### Fixed
+
+- **Agent assistant compatibility with DSH providers.** One-shot assistant calls now send `agentOptions` only when the selected subagent provider advertises `capabilities.agentOptions === true`. This avoids rejection by out-of-process providers that cannot consume a model override while preserving the existing override for providers that support it.
+- **Final-output-only subagent providers.** Final-output-only results are normalized correctly instead of assuming an incremental text event is always present.
+
+### Tests
+
+- Added regression coverage for unsupported and supported `agentOptions` paths, provider capability checks, and final-output-only logic/optimize responses. The mixed-environment harness E2E now prefers the verified explicit CLI and runs against both installed candidate releases.
+
 ## [0.12.0] - 2026-12-23
 
 ### Added
