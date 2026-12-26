@@ -6,27 +6,23 @@ import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/pr
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { resolveHarnessLaunch } from "./harness-cli.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const launchSpec = resolveHarnessLaunch({
+  desktop: process.env.DSH_DESKTOP,
+  cliNode: process.env.DSH_CLI_NODE,
+  cliEntry: process.env.DSH_CLI_ENTRY,
+  cli: process.env.DSH_CLI
+});
 const scratch = resolve(root, ".test-tmp");
 await mkdir(scratch, { recursive: true });
 const home = await mkdtemp(join(scratch, "harness-"));
 const profile = join(home, "profiles", "web");
-const desktop = process.env.DSH_DESKTOP;
 const env = { ...process.env, DSH_HOME: home };
-const cliNode = process.env.DSH_CLI_NODE;
-const cliEntry = process.env.DSH_CLI_ENTRY;
-if (Boolean(cliNode) !== Boolean(cliEntry)) {
-  throw new Error("DSH_CLI_NODE and DSH_CLI_ENTRY must be provided together");
-}
-const explicitCli = Boolean(cliNode && cliEntry);
-const cli = desktop && !explicitCli ? ["--expose-internals", join(dirname(desktop), "resources", "app.asar", "dsh",
-  "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")] : [];
-if (desktop) env.ELECTRON_RUN_AS_NODE = "1";
+if (launchSpec.electronRunAsNode) env.ELECTRON_RUN_AS_NODE = "1";
 function launch(...args) {
-  const command = explicitCli ? cliNode : (desktop ?? process.env.DSH_CLI ?? "dsh");
-  const argv = explicitCli ? [cliEntry, "web", ...args] : [...cli, "web", ...args];
-  return spawn(command, argv, {
+  return spawn(launchSpec.command, [...launchSpec.args, "web", ...args], {
     cwd: home, windowsHide: true, env, stdio: ["ignore", "pipe", "pipe"]
   });
 }
