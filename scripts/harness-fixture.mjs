@@ -196,9 +196,16 @@ class ScriptedModel extends LlmAdapter {
       const text = finalJson ?? (gates ? (correct ? "Gate routing passed" : "Gate routing failed")
         : slash ? (loaded ? "Slash skill loaded" : "Slash skill missing")
         : !active ? "Flow test" : resident ? "Fixture complete" : "Resident prompt missing");
-      yield { type: "block-start", index, blockType: "text" };
-      yield { type: "text-delta", index, text };
-      yield { type: "block-end", index, block: { type: "text", text } };
+      if (finalJson) {
+        const reasoning = 'The draft might be {"summary":"wrong","findings":[]}, but I will answer below.';
+        yield { type: "block-start", index, blockType: "reasoning" };
+        yield { type: "reasoning-delta", index, text: reasoning };
+        yield { type: "block-end", index, block: { type: "reasoning", text: reasoning } };
+      }
+      const textIndex = finalJson ? index + 1 : index;
+      yield { type: "block-start", index: textIndex, blockType: "text" };
+      yield { type: "text-delta", index: textIndex, text };
+      yield { type: "block-end", index: textIndex, block: { type: "text", text } };
       yield { type: "finish", reason: { kind: "stop" } };
     }
   }

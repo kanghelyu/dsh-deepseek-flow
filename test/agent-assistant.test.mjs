@@ -73,6 +73,15 @@ test("Agent JSON parsing accepts fenced output and normalizes clickable document
   assert.equal(result.agent.provider, "spawn");
 });
 
+test("Agent JSON parsing ignores reasoning blocks before the visible final text", () => {
+  const expected = { summary: "done", findings: [] };
+  const raw = parseAgentJson(undefined, [
+    { type: "reasoning", text: "The draft might be {\"summary\":\"wrong\",\"findings\":[]} but I will answer below." },
+    { type: "text", text: JSON.stringify(expected) }
+  ]);
+  assert.deepEqual(raw, expected);
+});
+
 test("manual assist starts a one-shot child Agent, returns its structured result, and disposes it", async () => {
   const parent = { id: "session-a" };
   let startRequest;
