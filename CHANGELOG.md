@@ -2,6 +2,16 @@
 
 All notable changes to DeepSeek Flow are documented in this file.
 
+## [0.12.2] - 2026-12-30
+
+### Fixed
+
+- **Agent assistant JSON with reasoning blocks.** The one-shot Agent assistant now ignores `reasoning` content blocks when collecting visible response text. DSH can return the complete assistant message including hidden reasoning that contains draft JSON; only visible text blocks are treated as the structured answer, so draft reasoning cannot interfere with JSON parsing.
+
+### Tests
+
+- Added a regression test and a harness fixture case where a reasoning block containing draft JSON appears before the visible final JSON. `npm run check`: **222/222 tests pass**, build succeeds (client build revision `8aec9a370a42`), client smoke passes.
+
 ## [0.12.1] - 2026-12-26
 
 ### Fixed

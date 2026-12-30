@@ -1,6 +1,6 @@
 # DeepSeek Flow 中文使用说明 + 教程
 
-> 版本：0.12.1（兼容 DSH 提供方：仅向声明 agentOptions 能力的提供方发送模型覆盖，并正确处理仅返回最终输出的子代理响应；包含 0.12.0 的工作流市场下载量、排序与模糊搜索、滚轮缩放、运行步骤聚焦、MITNC-1.0 许可、嵌入市场、实时 Studio、版本恢复、单次候选 RSI、原子保存、DSF 技能、常驻技能模式、基准门提示与真实 Harness 宿主端到端覆盖）
+> 版本：0.12.2（解析 Agent JSON 输出时忽略隐藏的 reasoning 块；包含 0.12.1 的 DSH 提供方兼容修复，以及 0.12.0 的工作流市场下载量、排序与模糊搜索、滚轮缩放、运行步骤聚焦、MITNC-1.0 许可、嵌入市场、实时 Studio、版本恢复、单次候选 RSI、原子保存、DSF 技能、常驻技能模式、基准门提示与真实 Harness 宿主端到端覆盖）
 > 一句话：装好插件，对 Agent 说「构建工作流」，流程就变成一张可画、可写、可同步的图，重启电脑后下拉也不为空。
 
 ---
@@ -9,17 +9,17 @@
 
 ### 第 1 步：安装
 
-DeepSeek Flow **0.12.1** 已发布到 GitHub Release；npm 当前仍为 **0.12.0**（2026-12-24）。
+DeepSeek Flow **0.12.2** 已发布到 GitHub Release；npm 当前仍为 **0.12.0**（2026-12-24）。
 
 ```bash
-# GitHub Release 安装（当前 0.12.1）
-dsh plugin --profile web add https://github.com/kanghelyu/dsh-deepseek-flow/releases/download/v0.12.1/deepseek-flow.tgz
+# GitHub Release 安装（当前 0.12.2）
+dsh plugin --profile web add https://github.com/kanghelyu/dsh-deepseek-flow/releases/download/v0.12.2/deepseek-flow.tgz
 
 # GitHub 源码在线安装
 dsh plugin --profile web add "github:kanghelyu/dsh-deepseek-flow#main"
 
 # 如果无法访问 GitHub（离线环境，使用 release / 本地 tarball）：
-dsh plugin --profile web add "file:/path/to/deepseek-flow-0.12.1.tgz"
+dsh plugin --profile web add "file:/path/to/deepseek-flow-0.12.2.tgz"
 ```
 
 ### 第 2 步：重启 dsh web
